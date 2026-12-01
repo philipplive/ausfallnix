@@ -1,0 +1,8 @@
+target
+.env
+.git
+local
+scripts
+ui/node_modules
+ui/dist
+**/.DS_Store

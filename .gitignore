@@ -1,0 +1,20 @@
+# Build
+/target
+/ui/node_modules
+/ui/dist
+
+# Lokale Konfiguration und Geheimnisse
+.env
+.env.*
+!.env.example
+
+# Private Exporte, Backups und Skripte
+/local/
+*.dump
+*.sql.gz
+
+# Editor / System
+.DS_Store
+.idea/
+.vscode/
+*.swp

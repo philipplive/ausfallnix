@@ -1,0 +1,75 @@
+x-logging: &logging
+  # Ohne Begrenzung wachsen die Docker-Logs unbegrenzt
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  db:
+    # Fester Tag: TimescaleDB-Updates bewusst einspielen (danach ALTER EXTENSION timescaledb UPDATE)
+    image: timescale/timescaledb:2.32.1-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ausfallnix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (see .env.example)}
+      POSTGRES_DB: ausfallnix
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    # Docker gibt standardmässig nur 64 MB /dev/shm, zu wenig für parallele Abfragen
+    shm_size: 1g
+    logging: *logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ausfallnix -d ausfallnix"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  ausfallnix:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://ausfallnix:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (see .env.example)}@db:5432/ausfallnix
+      BOOTSTRAP_API_KEY: ${BOOTSTRAP_API_KEY:?BOOTSTRAP_API_KEY must be set (see .env.example)}
+      MAX_CONCURRENT_CHECKS: ${MAX_CONCURRENT_CHECKS:-500}
+      DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-20}
+      RUST_LOG: ${RUST_LOG:-info,sqlx=warn}
+      UI_ENABLED: ${UI_ENABLED:-true}
+      UI_READ_ONLY: ${UI_READ_ONLY:-false}
+      UI_AUTH: ${UI_AUTH:-key}
+    # Unprivilegierte ICMP-Sockets für den Ping-Sensor (Benutzer läuft nicht als root)
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
+    logging: *logging
+    ports:
+      # Standardmässig nur lokal erreichbar. Für Zugriff aus dem Netz
+      # LISTEN_BIND auf eine interne IP setzen oder einen Reverse Proxy davorschalten.
+      - "${LISTEN_BIND:-127.0.0.1}:${LISTEN_PORT:-8080}:8080"
+
+  # Nur zum Testen: docker compose --profile test up -d
+  snmpd-test:
+    build: scripts/snmpd-test
+    profiles: ["test"]
+
+  # Nur zum Testen: Datenbank-GUI (pgweb), erreichbar unter http://127.0.0.1:8081
+  # Die Verbindung zur DB ist vorkonfiguriert, es gibt keinen Login.
+  # Einzeln starten: docker compose --profile dbadmin up -d pgweb
+  pgweb:
+    image: sosedoff/pgweb:0.17.0
+    profiles: ["test", "dbadmin"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGWEB_DATABASE_URL: postgres://ausfallnix:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (see .env.example)}@db:5432/ausfallnix?sslmode=disable
+    logging: *logging
+    ports:
+      # Bewusst nur lokal: pgweb gibt ohne Login vollen Schreibzugriff auf die DB
+      - "127.0.0.1:${PGWEB_PORT:-8081}:8081"
+
+volumes:
+  dbdata:
