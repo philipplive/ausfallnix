@@ -20,7 +20,8 @@
 
   // ---- Kontextmenü (Rechtsklick) ----
   let menu = $state<{ x: number; y: number; title: string; items: MenuItem[] } | null>(null);
-  let editor = $state<{ kind: 'device' | 'sensor'; parent: number } | null>(null);
+  // id = 0: neu anlegen unter parent; sonst bestehendes Objekt bearbeiten
+  let editor = $state<{ kind: 'group' | 'device' | 'sensor'; id?: number; parent?: number } | null>(null);
   let del = $state<{ kind: 'group' | 'device' | 'sensor'; id: number; parentPath: string } | null>(null);
   let pausing = $state<{ kind: 'group' | 'device' | 'sensor'; id: number } | null>(null);
 
@@ -40,6 +41,7 @@
     let title = '';
     if (r.k === 0) {
       title = m.gName[r.i];
+      items.push({ label: 'Bearbeiten …', icon: 'edit', action: () => (editor = { kind: 'group', id: m.gId[r.i] }) });
       items.push({ label: 'Gerät erstellen', icon: 'plus', action: () => (editor = { kind: 'device', parent: m.gId[r.i] }) });
       items.push(pauseItem('group', m.gId[r.i], m.gPaused[r.i]));
       if (m.gParent[r.i] >= 0)
@@ -51,6 +53,7 @@
         });
     } else if (r.k === 1) {
       title = `${m.dName[r.i]} · ${m.dHost[r.i]}`;
+      items.push({ label: 'Bearbeiten …', icon: 'edit', action: () => (editor = { kind: 'device', id: m.dId[r.i] }) });
       items.push({ label: 'Sensor erstellen', icon: 'plus', action: () => (editor = { kind: 'sensor', parent: m.dId[r.i] }) });
       items.push(pauseItem('device', m.dId[r.i], m.dPaused[r.i]));
       items.push({
@@ -62,6 +65,7 @@
     } else {
       const di = m.sDev[r.i];
       title = `${m.sName[r.i]} · ${m.dName[di]}`;
+      items.push({ label: 'Bearbeiten …', icon: 'edit', action: () => (editor = { kind: 'sensor', id: m.sId[r.i] }) });
       items.push({ label: 'Sensor erstellen', icon: 'plus', action: () => (editor = { kind: 'sensor', parent: m.dId[di] }) });
       items.push(pauseItem('sensor', m.sId[r.i], m.sPaused[r.i]));
       items.push({
@@ -274,7 +278,7 @@
   <PauseDialog kind={pausing.kind} ids={[pausing.id]} onclose={() => (pausing = null)} />
 {/if}
 {#if editor}
-  <ObjectEditor kind={editor.kind} parent={editor.parent} onclose={() => (editor = null)} />
+  <ObjectEditor kind={editor.kind} id={editor.id} parent={editor.parent} onclose={() => (editor = null)} />
 {/if}
 {#if del}
   {@const d = del}
