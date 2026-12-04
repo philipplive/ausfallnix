@@ -42,12 +42,6 @@
     api.get<Device>(`/devices/${cur}`).then((d) => cur === id && (detail = d)).catch(() => {});
     api.get<string[]>(`/devices/${cur}/tags`).then((t) => cur === id && (tags = t)).catch(() => {});
   });
-
-  const master = $derived.by(() => {
-    const m = M();
-    const si = detail?.master_sensor_id != null ? m.sIdx.get(detail.master_sensor_id) : undefined;
-    return si === undefined ? null : m.sName[si];
-  });
 </script>
 
 {#if di < 0}
@@ -78,14 +72,13 @@
       </div>
       <div class="sub muted">
         <Counts counts={M().dCounts} off={di * NUM_STATUS} showUp rev={live.rev} />
-        {#if master}<span>Master-Sensor: <b>{master}</b> (alle anderen hängen davon ab)</span>{/if}
         {#if detail?.paused}
           <span>Pausiert{detail.pause_reason ? `: ${detail.pause_reason}` : ''}{detail.paused_until ? ` bis ${dateTime(detail.paused_until)}` : ''}</span>
         {/if}
       </div>
     </header>
     <div class="panel content">
-      <SensorTable indices={sensors} showDevice={false} />
+      <SensorTable indices={sensors} showDevice={false} masterId={detail?.master_sensor_id ?? null} />
     </div>
     {#if detail && Object.keys(detail.settings).length}
       <details class="panel settings">

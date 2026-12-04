@@ -39,15 +39,21 @@
     menu: 'M4 6h16M4 12h16M4 18h16',
     arrow: 'M5 12h14M13 6l6 6-6 6',
     heart: 'M12 20.5 4.6 13.3a4.9 4.9 0 0 1 7-6.9l.4.4.4-.4a4.9 4.9 0 0 1 7 6.9z',
+    star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z',
   };
-  let { name, size = 18, stroke = 1.8 }: { name: keyof typeof PATHS | string; size?: number; stroke?: number } = $props();
+  let {
+    name,
+    size = 18,
+    stroke = 1.8,
+    fill = 'none',
+  }: { name: keyof typeof PATHS | string; size?: number; stroke?: number; fill?: string } = $props();
 </script>
 
 <svg
   width={size}
   height={size}
   viewBox="0 0 24 24"
-  fill="none"
+  {fill}
   stroke="currentColor"
   stroke-width={stroke}
   stroke-linecap="round"

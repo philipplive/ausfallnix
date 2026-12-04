@@ -11,6 +11,7 @@
   --faint: #a9aec0;
   --accent: #6d72d9;
   --accent-2: #8e93ea;
+  --star: #f2c200;
   --accent-soft: #eceefc;
   --hover: #eef0f7;
   --sel: #ffffff;
@@ -53,6 +54,7 @@
     --faint: #646a83;
     --accent: #8f94f0;
     --accent-2: #a7abf5;
+    --star: #f5cf3a;
     --accent-soft: #262a48;
     --hover: #22253a;
     --sel: #262a3d;
@@ -85,6 +87,7 @@
   --faint: #646a83;
   --accent: #8f94f0;
   --accent-2: #a7abf5;
+  --star: #f5cf3a;
   --accent-soft: #262a48;
   --hover: #22253a;
   --sel: #262a3d;

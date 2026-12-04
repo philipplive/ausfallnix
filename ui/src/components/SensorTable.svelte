@@ -15,7 +15,16 @@
   import PauseDialog from './PauseDialog.svelte';
   import DeleteDialog from './DeleteDialog.svelte';
 
-  let { indices, showDevice = true }: { indices: number[]; showDevice?: boolean } = $props();
+  let {
+    indices,
+    showDevice = true,
+    masterId = null,
+  }: {
+    indices: number[];
+    showDevice?: boolean;
+    /** ID des Master-Sensors des Geräts: wird mit einem Stern markiert */
+    masterId?: number | null;
+  } = $props();
 
   type Col = 'status' | 'name' | 'device' | 'type' | 'value' | 'since';
   let sortBy = $state<Col>('status');
@@ -149,6 +158,11 @@
             <span class="status"><StatusPill s={M().sStatus[i]} small /></span>
             <a class="ellipsis name" href={link('sensor/' + id)}>
               <span class="ic"><Icon name={sensorIcon(M().sType[i])} size={15} /></span>{M().sName[i]}
+              {#if id === masterId}
+                <span class="master" title="Master-Sensor: Ist er down, werden alle anderen Sensoren des Geräts pausiert">
+                  <Icon name="star" size={13} fill="currentColor" />
+                </span>
+              {/if}
             </a>
             {#if showDevice}
               <a class="ellipsis muted dev" href={link('device/' + M().dId[M().sDev[i]])} title={M().dHost[M().sDev[i]]}>
@@ -239,6 +253,12 @@
     vertical-align: -3px;
     margin-right: 7px;
     color: var(--muted);
+  }
+  .name .master {
+    display: inline-flex;
+    vertical-align: -2px;
+    margin-left: 6px;
+    color: var(--star);
   }
   .dev .host {
     color: var(--faint);
