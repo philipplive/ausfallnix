@@ -339,7 +339,7 @@
           <span class="faint">{loading ? 'lädt …' : resolution === 'raw' || !step ? 'Rohdaten' : `Mittelwerte ${stepLabel(step)}`} · Bereich ziehen zum Zoomen</span>
         </div>
         {#if span}
-          <section class="panel chartbox">
+          <section class="panel chartbox statusbox">
             <div class="panel-head"><h2>Status</h2></div>
             <div class="panel-body">
               <StatusTimeline from={span[0]} to={span[1]} changes={rangeChanges} current={M().sStatus[si]}
@@ -589,6 +589,10 @@
   .chartbox .panel-body {
     padding: 8px 8px 4px;
   }
+  /* Der Statusbalken hat keine Achsenbeschriftung: bündig mit dem Titel wie die übrigen Panels */
+  .statusbox .panel-body {
+    padding: 8px 18px 4px;
+  }
   .list {
     max-height: 300px;
     overflow-y: auto;
@@ -598,7 +602,8 @@
     display: flex;
     align-items: baseline;
     gap: 8px;
-    padding: 4px 12px;
+    /* gleicher seitlicher Abstand wie .panel-head/.panel-body, damit die Zeilen bündig mit dem Titel sind */
+    padding: 4px 18px;
     font-size: 12px;
     min-width: 0;
   }
