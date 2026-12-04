@@ -111,7 +111,6 @@
   <section class="panel">
     <div class="panel-head">
       <h2>Alle Sensoren</h2>
-      <span class="muted">ein Feld pro Sensor · Klick öffnet den Sensor</span>
     </div>
     <div class="panel-body"><TileMap /></div>
   </section>
