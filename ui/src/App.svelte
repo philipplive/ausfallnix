@@ -16,6 +16,7 @@
   import SensorsView from './views/SensorsView.svelte';
   import SchedulerView from './views/SchedulerView.svelte';
   import KeysView from './views/KeysView.svelte';
+  import AuditView from './views/AuditView.svelte';
   import NotificationsView from './views/NotificationsView.svelte';
   import { can, logout, session } from './lib/auth.svelte';
 
@@ -90,6 +91,7 @@
       ? [
           { r: 'notifications', href: 'notifications', label: 'Benachrichtigungen', icon: 'bell' },
           { r: 'keys', href: 'keys', label: 'API-Keys', icon: 'key' },
+          { r: 'audit', href: 'audit', label: 'Audit-Log', icon: 'clock' },
         ]
       : []),
   ]);
@@ -179,6 +181,8 @@
         {#if can('admin')}<NotificationsView />{:else}<div class="empty">Nur mit einem Admin-Key verfügbar</div>{/if}
       {:else if route.r.name === 'keys'}
         {#if can('admin')}<KeysView />{:else}<div class="empty">Nur mit einem Admin-Key verfügbar</div>{/if}
+      {:else if route.r.name === 'audit'}
+        {#if can('admin')}<AuditView />{:else}<div class="empty">Nur mit einem Admin-Key verfügbar</div>{/if}
       {:else}
         <Dashboard />
       {/if}

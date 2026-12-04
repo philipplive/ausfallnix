@@ -6,6 +6,7 @@
   import { ago, dateTime } from '../lib/format';
   import Icon from '../components/Icon.svelte';
   import Modal from '../components/Modal.svelte';
+  import { link } from '../lib/router.svelte';
 
   interface Key {
     id: number;
@@ -150,7 +151,7 @@
     {/each}
   </div>
   <p class="faint small">
-    Tipp: Lege für jede Person und jede Integration einen eigenen Key an. Dann zeigt das Audit-Log, wer was geändert hat,
+    Tipp: Lege für jede Person und jede Integration einen eigenen Key an. Dann zeigt das <a href={link('audit')}>Audit-Log</a>, wer was geändert hat,
     und ein einzelner Zugang lässt sich gezielt widerrufen. Widerrufen beendet auch alle Logins dieses Keys.
   </p>
 </div>
