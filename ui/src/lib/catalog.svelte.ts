@@ -29,6 +29,7 @@ export const LABELS: Record<string, string> = {
   snmp_uptime: 'SNMP Uptime',
   snmp_custom: 'SNMP benutzerdefiniert',
   mysql: 'MySQL / MariaDB',
+  mssql: 'Microsoft SQL Server',
   smtp: 'SMTP',
   imap: 'IMAP',
   pop3: 'POP3',
@@ -50,6 +51,7 @@ export function sensorIcon(t: string): string {
     case 'ssl_cert':
       return 'lock';
     case 'mysql':
+    case 'mssql':
       return 'database';
     case 'smtp':
     case 'imap':

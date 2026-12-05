@@ -5,6 +5,7 @@ mod dns;
 pub mod heartbeat;
 mod http;
 mod mail;
+mod mssql;
 mod mysql;
 pub mod net;
 mod ping;
@@ -99,6 +100,7 @@ pub enum Probe {
     Ssl(ssl::Ssl),
     Snmp(snmp::SnmpProbe),
     Mysql(mysql::Mysql),
+    Mssql(mssql::Mssql),
     Mail(mail::Mail),
     Heartbeat(heartbeat::Heartbeat),
 }
@@ -118,6 +120,7 @@ impl Probe {
             "dns" => Probe::Dns(dns::Dns::new(parse(config)?, host, timeout)?),
             "ssl_cert" => Probe::Ssl(ssl::Ssl::new(parse(config)?, host, timeout)?),
             "mysql" => Probe::Mysql(mysql::Mysql::new(parse(config)?, host, timeout)?),
+            "mssql" => Probe::Mssql(mssql::Mssql::new(parse(config)?, host, timeout)?),
             "smtp" => Probe::Mail(mail::Mail::new(mail::Proto::Smtp, parse(config)?, host, timeout)?),
             "imap" => Probe::Mail(mail::Mail::new(mail::Proto::Imap, parse(config)?, host, timeout)?),
             "pop3" => Probe::Mail(mail::Mail::new(mail::Proto::Pop3, parse(config)?, host, timeout)?),
@@ -136,6 +139,7 @@ impl Probe {
             Probe::Ssl(p) => p.run().await,
             Probe::Snmp(p) => p.run().await,
             Probe::Mysql(p) => p.run().await,
+            Probe::Mssql(p) => p.run().await,
             Probe::Mail(p) => p.run().await,
             Probe::Heartbeat(p) => p.run().await,
         }
@@ -154,6 +158,7 @@ pub fn declared_channels(sensor_type: &str) -> &'static [ChannelSpec] {
         "dns" => dns::CHANNELS,
         "ssl_cert" => ssl::CHANNELS,
         "mysql" => mysql::CHANNELS,
+        "mssql" => mssql::CHANNELS,
         "smtp" | "imap" | "pop3" => mail::CHANNELS,
         "heartbeat" => heartbeat::CHANNELS,
         "snmp_traffic" => snmp::TRAFFIC_CHANNELS,
@@ -166,7 +171,7 @@ pub fn declared_channels(sensor_type: &str) -> &'static [ChannelSpec] {
 
 /// Alle Sensortypen mit festen Kanälen (für das Anlegen in einem Rutsch)
 pub const TYPES_WITH_DECLARED_CHANNELS: &[&str] = &[
-    "ping", "http", "tcp", "dns", "ssl_cert", "mysql", "smtp", "imap", "pop3", "heartbeat",
+    "ping", "http", "tcp", "dns", "ssl_cert", "mysql", "mssql", "smtp", "imap", "pop3", "heartbeat",
     "snmp_traffic", "snmp_cpu", "snmp_storage", "snmp_uptime",
 ];
 
@@ -254,6 +259,18 @@ pub fn catalog() -> Value {
                 "ssl_mode": "disabled|preferred|required|verify_ca|verify_identity (Standard preferred)",
                 "query": "optional, Standard SELECT 1",
                 "expected": "optional, Text muss im ersten Feld der ersten Zeile vorkommen"
+            }
+        },
+        {
+            "type": "mssql",
+            "description": "Microsoft SQL Server: prüft, ob die Anmeldung mit SQL-Login funktioniert. Kanal: connect_time (Verbindung + Login, ms)",
+            "config": {
+                "username": "Pflicht (SQL-Login, keine Windows-Anmeldung)",
+                "password": "Passwort",
+                "database": "optional, Login muss Zugriff auf diese Datenbank haben",
+                "port": "Standard 1433",
+                "encryption": "required|login|none (Standard required; login = nur die Anmeldung verschlüsselt)",
+                "verify_tls": "Standard true; false für selbstsignierte Zertifikate"
             }
         },
         {

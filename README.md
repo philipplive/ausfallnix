@@ -40,6 +40,7 @@ Gruppen, Geräte und Sensoren sind Baumartig organisiert, Einstellungen vererben
 | `dns` | Antwortzeit, Records, erwartete Werte |
 | `ssl_cert` | Tage bis zum Ablauf, Handshake, Kette und Hostname |
 | `mysql` | Login- und Abfragezeit, erwartetes Ergebnis |
+| `mssql` | Login (SQL-Login) an Microsoft SQL Server |
 | `smtp`, `imap`, `pop3` | Antwortzeit, TLS/STARTTLS, optional mit Login |
 | `snmp_traffic`, `snmp_cpu`, `snmp_storage`, `snmp_uptime` | Interface-Traffic und -Auslastung, CPU, Speicher/Disks, Uptime |
 | `snmp_custom` | beliebige OIDs, absolut oder als Rate |
