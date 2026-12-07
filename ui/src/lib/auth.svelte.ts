@@ -10,6 +10,7 @@ interface SessionInfo {
   name: string | null;
   role: Role;
   ui_read_only: boolean;
+  version: string;
 }
 
 export const session = $state({
@@ -23,6 +24,8 @@ export const session = $state({
   name: null as string | null,
   role: 'read' as Role,
   uiReadOnly: false,
+  /** Versionsnummer der Anwendung (vom Server) */
+  version: '',
   /** Server nicht erreichbar */
   error: null as string | null,
 });
@@ -35,6 +38,7 @@ function apply(s: SessionInfo) {
   session.name = s.name;
   session.role = s.role;
   session.uiReadOnly = s.ui_read_only;
+  session.version = s.version;
 }
 
 /** Darf die aktuelle Session das? (Der Server prüft ohnehin; das hier blendet nur Bedienelemente aus.) */

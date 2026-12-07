@@ -83,18 +83,44 @@
   });
 
   const TOP = [S_DOWN, S_DOWN_ACK, S_WARNING, S_UP, S_PAUSED];
-  const NAV = $derived([
+  type NavItem = { r: string; href: string; label: string; icon: string; children?: NavItem[] };
+  const NAV: NavItem[] = $derived([
     { r: 'dashboard', href: '', label: 'Übersicht', icon: 'home' },
     { r: 'sensors', href: 'sensors', label: 'Alle Sensoren', icon: 'list' },
     { r: 'scheduler', href: 'scheduler', label: 'Prüfungen', icon: 'activity' },
     ...(can('admin')
       ? [
           { r: 'notifications', href: 'notifications', label: 'Benachrichtigungen', icon: 'bell' },
-          { r: 'keys', href: 'keys', label: 'API-Keys', icon: 'key' },
-          { r: 'audit', href: 'audit', label: 'Audit-Log', icon: 'clock' },
+          {
+            r: 'keys', href: 'keys', label: 'API-Keys', icon: 'key',
+            children: [{ r: 'audit', href: 'audit', label: 'Audit-Log', icon: 'clock' }],
+          },
         ]
       : []),
   ]);
+
+  // Untermenüs: per Pfeil aufgeklappt (gemerkt) oder automatisch, solange der Punkt oder ein Unterpunkt aktiv ist
+  let navExpanded = $state<string[]>(readNavExpanded());
+  function readNavExpanded(): string[] {
+    try {
+      return JSON.parse(localStorage.getItem('ausfallnix.nav') ?? '[]');
+    } catch {
+      return [];
+    }
+  }
+  function toggleNav(e: MouseEvent, r: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (route.r.name === r || NAV.find((n) => n.r === r)?.children?.some((c) => c.r === route.r.name)) return;
+    navExpanded = navExpanded.includes(r) ? navExpanded.filter((x) => x !== r) : [...navExpanded, r];
+    try {
+      localStorage.setItem('ausfallnix.nav', JSON.stringify(navExpanded));
+    } catch {
+      /* ignorieren */
+    }
+  }
+  const navActive = (n: NavItem) => route.r.name === n.r || !!n.children?.some((c) => route.r.name === c.r);
+  const navOpenFor = (n: NavItem) => navActive(n) || navExpanded.includes(n.r);
   const ROLE_LABEL = { read: 'Lesen', write: 'Schreiben', admin: 'Admin' } as const;
 </script>
 
@@ -111,7 +137,21 @@
     </a>
     <nav class="menu">
       {#each NAV as n (n.r)}
-        <a href={link(n.href)} class:on={route.r.name === n.r}><Icon name={n.icon} />{n.label}</a>
+        <a href={link(n.href)} class:on={route.r.name === n.r}>
+          <Icon name={n.icon} />{n.label}
+          {#if n.children}
+            <button class="caret ghost" class:open={navOpenFor(n)} class:locked={navActive(n)}
+              aria-label={navOpenFor(n) ? 'zuklappen' : 'aufklappen'} aria-expanded={navOpenFor(n)}
+              onclick={(e) => toggleNav(e, n.r)}>
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+          {/if}
+        </a>
+        {#if n.children && navOpenFor(n)}
+          {#each n.children as c (c.r)}
+            <a class="sub" href={link(c.href)} class:on={route.r.name === c.r}><Icon name={c.icon} size={15} />{c.label}</a>
+          {/each}
+        {/if}
       {/each}
     </nav>
     <div class="sect">Objekte</div>
@@ -138,6 +178,7 @@
         {THEME_LABEL[theme]}
       </button>
     </div>
+    {#if session.version}<div class="version">Ausfallnix {session.version}</div>{/if}
   </aside>
 
   <div class="mainwrap">
@@ -241,6 +282,33 @@
     color: var(--text);
     background: var(--hover);
   }
+  /* Unterpunkt (Audit-Log unter API-Keys) */
+  .menu a.sub {
+    margin-left: 22px;
+    padding: 6px 12px;
+    font-size: 13px;
+    gap: 9px;
+  }
+  .menu .caret {
+    margin-left: auto;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    border-radius: 6px;
+    transition: transform 0.1s;
+  }
+  .menu .caret.open {
+    transform: rotate(90deg);
+  }
+  .menu .caret.locked {
+    opacity: 0.45;
+    cursor: default;
+  }
   .menu a.on {
     background: var(--sel);
     color: var(--text);
@@ -287,6 +355,12 @@
     border-top: 1px solid var(--border-strong);
     margin-top: 8px;
     font-size: 12px;
+  }
+  .version {
+    padding: 6px 6px 0;
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
   .live {
     display: flex;

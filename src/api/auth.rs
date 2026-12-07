@@ -371,6 +371,7 @@ fn session_json(st: &AppState, key_id: Option<i64>, name: Option<&str>, role: Ro
         "name": name,
         "role": role.as_str(),
         "ui_read_only": st.ui.read_only,
+        "version": crate::VERSION,
     })
 }
 

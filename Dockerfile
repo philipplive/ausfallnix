@@ -13,6 +13,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo "fn main() {}" > src/main.rs && cargo build --release && rm -rf src
 
+COPY VERSION ./
 COPY migrations ./migrations
 COPY src ./src
 # Die gebaute UI wird per rust-embed ins Binary übernommen

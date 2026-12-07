@@ -11,6 +11,9 @@ use sha2::{Digest, Sha256};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
+/// Versionsnummer der Anwendung (aus der Datei `VERSION` im Projektverzeichnis, beim Build eingebettet)
+pub const VERSION: &str = include_str!("../VERSION").trim_ascii();
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -18,6 +21,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let _ = rustls::crypto::ring::default_provider().install_default();
+    tracing::info!(version = VERSION, "starting ausfallnix");
 
     let cfg = config::Config::from_env()?;
 

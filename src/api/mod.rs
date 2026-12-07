@@ -309,5 +309,5 @@ async fn heartbeat(
 
 async fn health(State(st): State<AppState>) -> ApiResult<Json<Value>> {
     sqlx::query("SELECT 1").execute(&st.pool).await?;
-    Ok(Json(json!({ "status": "ok", "sensors": st.engine.topology().sensors.len() })))
+    Ok(Json(json!({ "status": "ok", "version": crate::VERSION, "sensors": st.engine.topology().sensors.len() })))
 }
