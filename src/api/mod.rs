@@ -63,7 +63,7 @@ impl ApiError {
     }
 
     pub fn not_found(what: &str) -> Self {
-        Self(StatusCode::NOT_FOUND, format!("{what} not found"))
+        Self(StatusCode::NOT_FOUND, format!("{what} nicht gefunden"))
     }
 
     pub fn conflict(msg: impl Into<String>) -> Self {
@@ -80,26 +80,26 @@ impl IntoResponse for ApiError {
 impl From<sqlx::Error> for ApiError {
     fn from(e: sqlx::Error) -> Self {
         if let sqlx::Error::RowNotFound = e {
-            return ApiError::not_found("object");
+            return ApiError::not_found("Objekt");
         }
         if let Some(db) = e.as_database_error() {
             let msg = db.message().to_string();
             match db.code().as_deref() {
                 Some("23505") => {
                     let what = match db.constraint() {
-                        Some("sensors_device_id_name_key") => "a sensor with this name already exists on the device",
-                        Some("devices_group_id_name_key") => "a device with this name already exists in the group",
-                        Some("groups_parent_id_name_key") => "a group with this name already exists in the parent group",
-                        Some("api_keys_name_active_key") => "an active API key with this name already exists",
-                        Some("notification_targets_name_key") => "a webhook with this name already exists",
-                        _ => return ApiError::conflict(format!("already exists: {msg}")),
+                        Some("sensors_device_id_name_key") => "Auf diesem Gerät gibt es schon einen Sensor mit diesem Namen",
+                        Some("devices_group_id_name_key") => "In dieser Gruppe gibt es schon ein Gerät mit diesem Namen",
+                        Some("groups_parent_id_name_key") => "In der übergeordneten Gruppe gibt es schon eine Gruppe mit diesem Namen",
+                        Some("api_keys_name_active_key") => "Es gibt schon einen aktiven API-Key mit diesem Namen",
+                        Some("notification_targets_name_key") => "Es gibt schon einen Webhook mit diesem Namen",
+                        _ => return ApiError::conflict(format!("Existiert bereits: {msg}")),
                     };
                     return ApiError::conflict(what);
                 }
                 Some("23503") if db.constraint() == Some("notification_triggers_target_id_fkey") => {
-                    return ApiError::bad("target_id: webhook not found");
+                    return ApiError::bad("target_id: Webhook nicht gefunden");
                 }
-                Some("23503") => return ApiError::conflict(format!("reference error: {msg}")),
+                Some("23503") => return ApiError::conflict(format!("Verweisfehler: {msg}")),
                 Some("23514") | Some("23502") | Some("22P02") | Some("22007") | Some("22008") => {
                     return ApiError::bad(msg);
                 }
@@ -107,14 +107,14 @@ impl From<sqlx::Error> for ApiError {
             }
         }
         tracing::error!(error = %e, "database error");
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal database error".into())
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Interner Datenbankfehler".into())
     }
 }
 
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
         tracing::error!(error = %e, "internal error");
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal error".into())
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "Interner Fehler".into())
     }
 }
 
@@ -123,7 +123,7 @@ pub fn json_or_default<T: DeserializeOwned + Default>(body: &Bytes) -> ApiResult
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(T::default());
     }
-    serde_json::from_slice(body).map_err(|e| ApiError::bad(format!("invalid JSON body: {e}")))
+    serde_json::from_slice(body).map_err(|e| ApiError::bad(format!("Ungültiger JSON-Body: {e}")))
 }
 
 pub async fn audit(pool: &PgPool, caller: &Caller, action: &str, kind: &str, id: Option<i64>, mut data: Value) {
@@ -159,7 +159,7 @@ pub async fn ensure_object(pool: &PgPool, kind: ObjectKind, id: i64) -> ApiResul
 // ---------------------------------------------------------------
 
 pub fn router(state: AppState) -> Router {
-    let not_found = || async { ApiError(StatusCode::NOT_FOUND, "no such endpoint".into()) };
+    let not_found = || async { ApiError(StatusCode::NOT_FOUND, "Endpunkt nicht gefunden".into()) };
     let api = api_routes().fallback(not_found).layer(middleware::from_fn_with_state(state.clone(), auth::api_auth));
 
     let mut app = Router::new()
@@ -303,7 +303,7 @@ async fn heartbeat(
     if st.engine.heartbeat(&token, ok, message).await {
         Ok(Json(json!({ "status": "ok" })))
     } else {
-        Err(ApiError(StatusCode::NOT_FOUND, "unknown heartbeat token".into()))
+        Err(ApiError(StatusCode::NOT_FOUND, "Unbekanntes Heartbeat-Token".into()))
     }
 }
 

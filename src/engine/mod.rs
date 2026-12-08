@@ -326,9 +326,9 @@ impl Engine {
         let now = Utc::now();
         let row = {
             let mut rt = self.runtime.lock().unwrap();
-            let r = rt.get_mut(&sensor_id).ok_or("sensor has no state yet")?;
+            let r = rt.get_mut(&sensor_id).ok_or("Sensor hat noch keinen Zustand")?;
             if r.status != Status::Down {
-                return Err(format!("sensor is {}, only 'down' can be acknowledged", r.status.as_str()));
+                return Err(format!("Sensor ist {}, nur 'down' kann bestätigt werden", r.status.as_str()));
             }
             r.status = Status::DownAck;
             r.status_since = now;
@@ -341,7 +341,7 @@ impl Engine {
             sensor_id,
             old: Status::Down,
             new: Status::DownAck,
-            message: message.map(|m| format!("Acknowledged: {m}")),
+            message: message.map(|m| format!("Bestätigt: {m}")),
         })
         .await;
         self.write(WriteOp::State(row)).await;
@@ -585,7 +585,7 @@ impl Engine {
         }
         let probe = match probe {
             Ok(p) => p,
-            Err(e) => return self.process(def, Outcome::down(format!("configuration error: {e}")), Duration::ZERO).await,
+            Err(e) => return self.process(def, Outcome::down(format!("Konfigurationsfehler: {e}")), Duration::ZERO).await,
         };
 
         let outcome;
@@ -599,7 +599,7 @@ impl Engine {
             // Probes halten ihr Timeout selbst ein; das hier ist nur das Sicherheitsnetz
             outcome = match tokio::time::timeout(def.settings.timeout + Duration::from_secs(5), probe.run()).await {
                 Ok(o) => o,
-                Err(_) => Outcome::down("timeout"),
+                Err(_) => Outcome::down("Zeitüberschreitung"),
             };
             elapsed = start.elapsed();
         }
@@ -745,7 +745,7 @@ impl Engine {
                 if r.consecutive_fail > retries {
                     (Status::Down, outcome.message.clone())
                 } else {
-                    (Status::Warning, format!("{} (retry {}/{})", outcome.message, r.consecutive_fail, retries))
+                    (Status::Warning, format!("{} (Wiederholung {}/{})", outcome.message, r.consecutive_fail, retries))
                 }
             };
             // Bestätigung bleibt bestehen, solange der Sensor down ist
@@ -941,9 +941,9 @@ fn eval_limits(l: &Limits, v: f64, spec: &ChannelSpec) -> Option<(Status, String
         if violated {
             let msg = l.message.clone().unwrap_or_else(|| {
                 let unit = spec.unit.as_deref().unwrap_or("");
-                let kind = if status == Status::Down { "error" } else { "warning" };
-                let dir = if is_max { "above" } else { "below" };
-                format!("{}: {v} {unit} is {dir} {kind} limit {x}", spec.name)
+                let kind = if status == Status::Down { "Fehlerlimit" } else { "Warnlimit" };
+                let dir = if is_max { "über" } else { "unter" };
+                format!("{}: {v} {unit} {dir} dem {kind} {x}", spec.name)
             });
             return Some((status, msg));
         }

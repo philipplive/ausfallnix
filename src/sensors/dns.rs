@@ -37,7 +37,7 @@ pub struct Dns {
 impl Dns {
     pub fn new(cfg: Config, host: &str, timeout: Duration) -> Result<Self, String> {
         let record_type = RecordType::from_str(&cfg.record_type.to_uppercase())
-            .map_err(|_| format!("invalid record_type '{}'", cfg.record_type))?;
+            .map_err(|_| format!("Ungültiger record_type '{}'", cfg.record_type))?;
 
         let mut opts = ResolverOpts::default();
         opts.cache_size = 0;
@@ -57,7 +57,7 @@ impl Dns {
             }
             None => hickory_resolver::system_conf::read_system_conf()
                 .map(|(conf, _)| TokioAsyncResolver::tokio(conf, opts))
-                .map_err(|e| format!("reading system resolver config: {e}")),
+                .map_err(|e| format!("System-Resolver-Konfiguration nicht lesbar: {e}")),
         };
 
         Ok(Self {
@@ -86,7 +86,7 @@ impl Dns {
         ];
         if let Some(exp) = &self.expected {
             if !answers.iter().any(|a| a.trim_end_matches('.') == exp.trim_end_matches('.')) {
-                return Outcome::down_with(format!("expected '{exp}', got [{}]", answers.join(", ")), values);
+                return Outcome::down_with(format!("erwartet '{exp}', erhalten [{}]", answers.join(", ")), values);
             }
         }
         Outcome::up(format!("{} {} -> {}", self.record_type, self.name, answers.join(", ")), values)
@@ -99,5 +99,5 @@ fn parse_server(s: &str) -> Result<SocketAddr, String> {
     }
     s.parse::<IpAddr>()
         .map(|ip| SocketAddr::new(ip, 53))
-        .map_err(|_| format!("invalid server '{s}', expected IP or IP:port"))
+        .map_err(|_| format!("Ungültiger server '{s}', erwartet IP oder IP:Port"))
 }

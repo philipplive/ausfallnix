@@ -49,17 +49,17 @@ pub struct Mssql {
 impl Mssql {
     pub fn new(cfg: Config, host: &str, timeout: Duration) -> Result<Self, String> {
         if cfg.username.trim().is_empty() {
-            return Err("username must not be empty".into());
+            return Err("username darf nicht leer sein".into());
         }
         if cfg.port == 0 {
-            return Err("port must not be 0".into());
+            return Err("port darf nicht 0 sein".into());
         }
         let encryption = match cfg.encryption.as_str() {
             "required" => EncryptionLevel::Required,
             // Nur der Login-Vorgang wird verschlüsselt
             "login" => EncryptionLevel::Off,
             "none" => EncryptionLevel::NotSupported,
-            other => return Err(format!("encryption must be one of required, login, none (got '{other}')")),
+            other => return Err(format!("encryption muss required, login oder none sein (erhalten: '{other}')")),
         };
         let database = cfg.database.filter(|d| !d.is_empty());
 
@@ -82,7 +82,7 @@ impl Mssql {
     pub async fn run(&self) -> Outcome {
         match tokio::time::timeout(self.timeout, self.check()).await {
             Ok(o) => o,
-            Err(_) => Outcome::down("timeout"),
+            Err(_) => Outcome::down("Zeitüberschreitung"),
         }
     }
 
@@ -100,8 +100,8 @@ impl Mssql {
         };
         let t = ms(start.elapsed());
         let _ = client.close().await;
-        let db = self.database.as_deref().map(|d| format!(" on {d}")).unwrap_or_default();
-        Outcome::up(format!("login ok{db} ({t:.0} ms)"), vec![ChannelValue { spec: CONNECT_TIME, value: t }])
+        let db = self.database.as_deref().map(|d| format!(" auf {d}")).unwrap_or_default();
+        Outcome::up(format!("Anmeldung ok{db} ({t:.0} ms)"), vec![ChannelValue { spec: CONNECT_TIME, value: t }])
     }
 }
 
@@ -109,14 +109,14 @@ fn describe(e: &tiberius::error::Error) -> String {
     use tiberius::error::Error;
     match e {
         // z.B. 18456 "Login failed for user 'x'.", 4060 "Cannot open database ..."
-        Error::Server(t) => format!("{} (error {})", t.message(), t.code()),
+        Error::Server(t) => format!("{} (Fehler {})", t.message(), t.code()),
         Error::Tls(m) => format!("TLS: {m}"),
         // Zertifikatsfehler aus rustls kommen als I/O-Fehler an
         Error::Io { message, .. } if message.contains("certificate") => {
-            format!("TLS: {message} (self-signed certificate? set verify_tls to false)")
+            format!("TLS: {message} (selbstsigniertes Zertifikat? verify_tls auf false setzen)")
         }
         Error::Io { message, .. } => message.clone(),
-        Error::Routing { host, port } => format!("server redirects to {host}:{port} (not supported)"),
+        Error::Routing { host, port } => format!("Server leitet weiter auf {host}:{port} (nicht unterstützt)"),
         other => other.to_string(),
     }
 }

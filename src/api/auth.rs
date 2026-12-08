@@ -179,9 +179,9 @@ fn check_role(have: Role, method: &Method, path: &str, ui_read_only: bool) -> Ap
         return Ok(());
     }
     Err(if ui_read_only && need > Role::Read {
-        denied(StatusCode::FORBIDDEN, "UI is read-only (UI_READ_ONLY)")
+        denied(StatusCode::FORBIDDEN, "Die Oberfläche ist schreibgeschützt (UI_READ_ONLY)")
     } else {
-        denied(StatusCode::FORBIDDEN, format!("this requires role '{}', your key has '{}'", need.as_str(), have.as_str()))
+        denied(StatusCode::FORBIDDEN, format!("Dafür ist die Rolle '{}' nötig, der API-Key hat '{}'", need.as_str(), have.as_str()))
     })
 }
 
@@ -221,7 +221,7 @@ pub async fn api_auth(State(st): State<AppState>, mut req: Request, next: Next) 
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .or_else(|| headers.get("x-api-key").and_then(|v| v.to_str().ok()))
-        .ok_or_else(|| denied(StatusCode::UNAUTHORIZED, "missing API key (Authorization: Bearer ...)"))?;
+        .ok_or_else(|| denied(StatusCode::UNAUTHORIZED, "API-Key fehlt (Authorization: Bearer ...)"))?;
 
     let cache = &st.auth_cache;
     let hash = sha256(token.trim());
@@ -230,7 +230,7 @@ pub async fn api_auth(State(st): State<AppState>, mut req: Request, next: Next) 
         None => {
             let generation = cache.generation();
             let Some((key_id, _, role, expires)) = find_key(&st.pool, token).await? else {
-                return Err(denied(StatusCode::UNAUTHORIZED, "invalid API key"));
+                return Err(denied(StatusCode::UNAUTHORIZED, "Ungültiger oder widerrufener API-Key"));
             };
             cache.put(&cache.keys, generation, hash, key_id, role, [expires, None]);
             // last_used_at ist minutengenau: es reicht, das bei jeder DB-Prüfung nachzuführen
@@ -305,14 +305,14 @@ pub async fn session_valid(pool: &PgPool, hash: &[u8]) -> bool {
 pub async fn ui_auth(State(st): State<AppState>, mut req: Request, next: Next) -> Result<Response, ApiError> {
     let unsafe_method = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
     if unsafe_method && cross_site(req.headers()) {
-        return Err(denied(StatusCode::FORBIDDEN, "cross-site request rejected"));
+        return Err(denied(StatusCode::FORBIDDEN, "Cross-Site-Anfrage abgelehnt"));
     }
 
     let mut refresh_cookie = None;
     let (key_id, mut role, session) = match st.ui.auth {
         UiAuth::None => (None, Role::Admin, None),
         UiAuth::Key => {
-            let token = session_cookie(req.headers()).ok_or_else(|| denied(StatusCode::UNAUTHORIZED, "not logged in"))?;
+            let token = session_cookie(req.headers()).ok_or_else(|| denied(StatusCode::UNAUTHORIZED, "Nicht angemeldet"))?;
             let hash = sha256(token);
             let cache = &st.auth_cache;
             let (key_id, role) = match AuthCache::get(&cache.sessions, &hash) {
@@ -328,9 +328,9 @@ pub async fn ui_auth(State(st): State<AppState>, mut req: Request, next: Next) -
                     .fetch_optional(&st.pool)
                     .await?;
                     let Some((key_id, role, stale, key_expires, session_expires)) = row else {
-                        return Err(denied(StatusCode::UNAUTHORIZED, "session expired, please log in again"));
+                        return Err(denied(StatusCode::UNAUTHORIZED, "Sitzung abgelaufen, bitte neu anmelden"));
                     };
-                    let role = Role::parse(&role).ok_or_else(|| denied(StatusCode::UNAUTHORIZED, "invalid role"))?;
+                    let role = Role::parse(&role).ok_or_else(|| denied(StatusCode::UNAUTHORIZED, "Ungültige Rolle"))?;
                     cache.put(&cache.sessions, generation, hash.clone(), key_id, role, [key_expires, Some(session_expires)]);
                     if stale {
                         // Gleitender Ablauf: höchstens einmal pro Minute verlängern (DB und Cookie)
@@ -384,16 +384,16 @@ pub struct LoginReq {
 /// `POST /ui/api/login` (ohne Session): API-Key prüfen, Session anlegen, Cookie setzen.
 pub async fn login(State(st): State<AppState>, headers: HeaderMap, Json(b): Json<LoginReq>) -> ApiResult<Response> {
     if st.ui.auth == UiAuth::None {
-        return Err(ApiError::bad("login is disabled (UI_AUTH=none)"));
+        return Err(ApiError::bad("Anmeldung ist deaktiviert (UI_AUTH=none)"));
     }
     if cross_site(&headers) {
-        return Err(denied(StatusCode::FORBIDDEN, "cross-site request rejected"));
+        return Err(denied(StatusCode::FORBIDDEN, "Cross-Site-Anfrage abgelehnt"));
     }
     let Some((key_id, name, mut role, _)) = find_key(&st.pool, &b.key).await? else {
         tracing::warn!("web UI login failed: invalid API key");
         // Bremst Durchprobieren (relevant für einen selbst gewählten, kurzen Bootstrap-Key)
         tokio::time::sleep(Duration::from_millis(500)).await;
-        return Err(denied(StatusCode::UNAUTHORIZED, "invalid API key"));
+        return Err(denied(StatusCode::UNAUTHORIZED, "Ungültiger oder widerrufener API-Key"));
     };
     if st.ui.read_only {
         role = role.min(Role::Read);

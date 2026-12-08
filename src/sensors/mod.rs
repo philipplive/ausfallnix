@@ -111,7 +111,7 @@ impl Probe {
         // Platzhalter {host} in allen String-Werten der Config ersetzen
         let config = expand(config, host);
         fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
-            serde_json::from_value(v).map_err(|e| format!("invalid config: {e}"))
+            serde_json::from_value(v).map_err(|e| format!("Ungültige Konfiguration: {e}"))
         }
         Ok(match sensor_type {
             "ping" => Probe::Ping(ping::Ping::new(parse(config)?, host, timeout)?),
@@ -126,7 +126,7 @@ impl Probe {
             "pop3" => Probe::Mail(mail::Mail::new(mail::Proto::Pop3, parse(config)?, host, timeout)?),
             "heartbeat" => Probe::Heartbeat(heartbeat::Heartbeat::new(parse(config)?)?),
             t if t.starts_with("snmp_") => Probe::Snmp(snmp::SnmpProbe::new(t, config, host, settings)?),
-            other => return Err(format!("unknown sensor type '{other}'")),
+            other => return Err(format!("Unbekannter Sensortyp '{other}'")),
         })
     }
 

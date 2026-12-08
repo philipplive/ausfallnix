@@ -17,7 +17,7 @@ fn resolver() -> Result<&'static TokioAsyncResolver, String> {
     RESOLVER
         .get_or_init(|| {
             let (conf, mut opts) = hickory_resolver::system_conf::read_system_conf()
-                .map_err(|e| format!("reading system resolver config: {e}"))?;
+                .map_err(|e| format!("System-Resolver-Konfiguration nicht lesbar: {e}"))?;
             // Cache entlastet die Nameserver bei vielen Sensoren auf denselben Hosts; TTLs werden
             // respektiert, aber nach oben begrenzt, damit geänderte Adressen rasch greifen.
             opts.cache_size = 4096;
@@ -38,12 +38,12 @@ pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
     }
     let lookup = resolver()?.lookup_ip(h).await.map_err(|e| match e.kind() {
         // Standardtext enthält die ganze Query als Debug-Ausgabe
-        ResolveErrorKind::NoRecordsFound { response_code, .. } => format!("{h}: name not resolved ({response_code})"),
+        ResolveErrorKind::NoRecordsFound { response_code, .. } => format!("{h}: Name nicht auflösbar ({response_code})"),
         _ => format!("{h}: {e}"),
     })?;
     let addrs: Vec<SocketAddr> = lookup.iter().map(|ip| SocketAddr::new(ip, port)).collect();
     if addrs.is_empty() {
-        return Err(format!("{h}: no address"));
+        return Err(format!("{h}: keine Adresse"));
     }
     Ok(addrs)
 }
@@ -63,7 +63,7 @@ pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream, String> {
             Err(e) => last = Some(e),
         }
     }
-    Err(format!("port {port}: {}", last.map_or_else(|| "no address".into(), |e| e.to_string())))
+    Err(format!("Port {port}: {}", last.map_or_else(|| "keine Adresse".into(), |e| e.to_string())))
 }
 
 /// Resolver für reqwest (HTTP-Sensor, Benachrichtigungen)

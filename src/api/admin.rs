@@ -62,16 +62,16 @@ pub async fn create_key(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let name = b.name.trim();
     if name.is_empty() {
-        return Err(ApiError::bad("name must not be empty"));
+        return Err(ApiError::bad("name darf nicht leer sein"));
     }
     let role = match (b.role, b.read_only) {
-        (Some(r), Some(true)) if r != Role::Read => return Err(ApiError::bad("read_only: true contradicts role")),
+        (Some(r), Some(true)) if r != Role::Read => return Err(ApiError::bad("read_only: true widerspricht der Rolle")),
         (Some(r), _) => r,
         (None, Some(true)) => Role::Read,
         (None, _) => Role::Write,
     };
     if b.expires_at.is_some_and(|t| t <= Utc::now()) {
-        return Err(ApiError::bad("expires_at must be in the future"));
+        return Err(ApiError::bad("expires_at muss in der Zukunft liegen"));
     }
     let token = format!("ax_{}", hex::encode(rand::random::<[u8; 32]>()));
     let hash = Sha256::digest(token.as_bytes()).to_vec();
@@ -88,7 +88,7 @@ pub async fn create_key(
     audit(&st.pool, &c, "create", "api_key", Some(id), json!({ "name": name, "role": role.as_str(), "expires_at": b.expires_at })).await;
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "id": id, "name": name, "role": role.as_str(), "token": token, "note": "the token is shown only once" })),
+        Json(json!({ "id": id, "name": name, "role": role.as_str(), "token": token, "note": "Der Token wird nur einmal angezeigt" })),
     ))
 }
 
@@ -102,7 +102,7 @@ pub async fn revoke_key(State(st): State<AppState>, Extension(c): Extension<Call
         .fetch_optional(&mut *tx)
         .await?;
     let Some(role) = role else {
-        return Err(ApiError::not_found("active api key"));
+        return Err(ApiError::not_found("Aktiver API-Key"));
     };
     if role == "admin" {
         let others: bool = sqlx::query_scalar(
@@ -113,7 +113,7 @@ pub async fn revoke_key(State(st): State<AppState>, Extension(c): Extension<Call
         .fetch_one(&mut *tx)
         .await?;
         if !others {
-            return Err(ApiError::conflict("this is the last active admin key; create another admin key first"));
+            return Err(ApiError::conflict("Das ist der letzte aktive Admin-Key; zuerst einen weiteren Admin-Key erstellen"));
         }
     }
     sqlx::query("UPDATE api_keys SET revoked_at = now() WHERE id = $1").bind(id).execute(&mut *tx).await?;
@@ -180,7 +180,7 @@ pub async fn create_maintenance(
 ) -> ApiResult<(StatusCode, Json<Maintenance>)> {
     ensure_object(&st.pool, b.object_kind, b.object_id).await?;
     if b.ends_at <= b.starts_at {
-        return Err(ApiError::bad("ends_at must be after starts_at"));
+        return Err(ApiError::bad("ends_at muss nach starts_at liegen"));
     }
     let row: Maintenance = sqlx::query_as(
         "INSERT INTO maintenance_windows (object_kind, object_id, starts_at, ends_at, reason)
@@ -202,7 +202,7 @@ pub async fn create_maintenance(
 pub async fn delete_maintenance(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let r = sqlx::query("DELETE FROM maintenance_windows WHERE id = $1").bind(id).execute(&st.pool).await?;
     if r.rows_affected() == 0 {
-        return Err(ApiError::not_found("maintenance window"));
+        return Err(ApiError::not_found("Wartungsfenster"));
     }
     audit(&st.pool, &c, "delete", "maintenance", Some(id), Value::Null).await;
     st.engine.request_reload();
@@ -225,29 +225,29 @@ pub struct NotificationTarget {
 /// Webhook-Config: `{"url": "https://…", "headers": {"Authorization": "Bearer …"}}`
 fn validate_target(kind: &str, config: &Value) -> ApiResult<()> {
     if kind != "webhook" {
-        return Err(ApiError::bad(format!("unknown kind '{kind}' (only 'webhook' is supported)")));
+        return Err(ApiError::bad(format!("Unbekannte Art '{kind}' (nur 'webhook' wird unterstützt)")));
     }
-    let obj = config.as_object().ok_or_else(|| ApiError::bad("config must be an object"))?;
+    let obj = config.as_object().ok_or_else(|| ApiError::bad("config muss ein Objekt sein"))?;
     if let Some(k) = obj.keys().find(|k| !matches!(k.as_str(), "url" | "headers")) {
-        return Err(ApiError::bad(format!("config.{k}: unknown field (url, headers)")));
+        return Err(ApiError::bad(format!("config.{k}: unbekanntes Feld (url, headers)")));
     }
-    let url = obj.get("url").and_then(Value::as_str).ok_or_else(|| ApiError::bad("config.url is required"))?;
+    let url = obj.get("url").and_then(Value::as_str).ok_or_else(|| ApiError::bad("config.url ist erforderlich"))?;
     let parsed = reqwest::Url::parse(url.trim()).map_err(|e| ApiError::bad(format!("config.url: {e}")))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(ApiError::bad("config.url must start with http:// or https://"));
+        return Err(ApiError::bad("config.url muss mit http:// oder https:// beginnen"));
     }
     match obj.get("headers") {
         None | Some(Value::Null) => {}
         Some(Value::Object(h)) => {
             for (k, v) in h {
                 reqwest::header::HeaderName::from_bytes(k.as_bytes())
-                    .map_err(|_| ApiError::bad(format!("config.headers: invalid header name '{k}'")))?;
-                let v = v.as_str().ok_or_else(|| ApiError::bad(format!("config.headers.{k} must be a string")))?;
+                    .map_err(|_| ApiError::bad(format!("config.headers: ungültiger Header-Name '{k}'")))?;
+                let v = v.as_str().ok_or_else(|| ApiError::bad(format!("config.headers.{k} muss ein String sein")))?;
                 reqwest::header::HeaderValue::from_str(v)
-                    .map_err(|_| ApiError::bad(format!("config.headers.{k}: invalid header value")))?;
+                    .map_err(|_| ApiError::bad(format!("config.headers.{k}: ungültiger Header-Wert")))?;
             }
         }
-        Some(_) => return Err(ApiError::bad("config.headers must be an object")),
+        Some(_) => return Err(ApiError::bad("config.headers muss ein Objekt sein")),
     }
     Ok(())
 }
@@ -264,7 +264,7 @@ async fn fetch_target(st: &AppState, id: i64) -> ApiResult<NotificationTarget> {
         .bind(id)
         .fetch_optional(&st.pool)
         .await?
-        .ok_or(ApiError::not_found("notification target"))
+        .ok_or(ApiError::not_found("Webhook"))
 }
 
 pub async fn list_targets(State(st): State<AppState>) -> ApiResult<Json<Vec<NotificationTarget>>> {
@@ -305,7 +305,7 @@ pub async fn create_target(
     Json(b): Json<CreateTarget>,
 ) -> ApiResult<(StatusCode, Json<NotificationTarget>)> {
     if b.name.trim().is_empty() {
-        return Err(ApiError::bad("name must not be empty"));
+        return Err(ApiError::bad("name darf nicht leer sein"));
     }
     // Die Maske ist beim Anlegen kein gültiger Header-Wert
     crate::models::unmask_config(&mut b.config.clone(), None).map_err(ApiError::bad)?;
@@ -341,7 +341,7 @@ pub async fn update_target(
 ) -> ApiResult<Json<NotificationTarget>> {
     let current = fetch_target(&st, id).await?;
     if b.name.as_deref().is_some_and(|n| n.trim().is_empty()) {
-        return Err(ApiError::bad("name must not be empty"));
+        return Err(ApiError::bad("name darf nicht leer sein"));
     }
     if let Some(cfg) = &mut b.config {
         // Maskiert zurückgeschickte Header-Werte behalten ihren gespeicherten Wert
@@ -366,7 +366,7 @@ pub async fn update_target(
 pub async fn delete_target(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let r = sqlx::query("DELETE FROM notification_targets WHERE id = $1").bind(id).execute(&st.pool).await?;
     if r.rows_affected() == 0 {
-        return Err(ApiError::not_found("notification target"));
+        return Err(ApiError::not_found("Webhook"));
     }
     audit(&st.pool, &c, "delete", "notification_target", Some(id), Value::Null).await;
     st.engine.request_reload();
@@ -379,12 +379,12 @@ pub async fn test_target(State(st): State<AppState>, Path(id): Path<i64>) -> Api
     // Gleicher Aufbau wie eine echte Meldung, damit der Test auch prüft, ob der Empfänger das Format annimmt
     let payload = json!({
         "event": "test",
-        "text": "[TEST] Ausfallnix test notification",
+        "text": "[TEST] Ausfallnix-Testbenachrichtigung",
         "sensor": { "id": 0, "name": "Test", "type": "test" },
         "device": { "id": 0, "name": "Ausfallnix", "host": "localhost" },
         "old_status": "up",
         "new_status": "down",
-        "message": "test notification",
+        "message": "Testbenachrichtigung",
         "time": Utc::now(),
     });
     match st.engine.send_notification(None, &target, None, payload).await {
@@ -432,10 +432,10 @@ pub async fn list_triggers(State(st): State<AppState>, Query(f): Query<TriggerFi
 
 fn status_strings(s: &[Status]) -> ApiResult<Vec<String>> {
     if s.is_empty() {
-        return Err(ApiError::bad("statuses must not be empty"));
+        return Err(ApiError::bad("statuses darf nicht leer sein"));
     }
     if s.iter().any(|x| matches!(x, Status::Paused | Status::Unknown | Status::DownAck)) {
-        return Err(ApiError::bad("statuses may contain: up, warning, down, unusual"));
+        return Err(ApiError::bad("statuses darf nur up, warning, down, unusual enthalten"));
     }
     Ok(s.iter().map(|x| x.as_str().to_string()).collect())
 }
@@ -519,7 +519,7 @@ pub async fn update_trigger(
     .bind(b.enabled)
     .fetch_optional(&st.pool)
     .await?
-    .ok_or(ApiError::not_found("notification trigger"))?;
+    .ok_or(ApiError::not_found("Regel"))?;
     audit(&st.pool, &c, "update", "notification_trigger", Some(id), Value::Null).await;
     st.engine.request_reload();
     Ok(Json(row))
@@ -528,7 +528,7 @@ pub async fn update_trigger(
 pub async fn delete_trigger(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let r = sqlx::query("DELETE FROM notification_triggers WHERE id = $1").bind(id).execute(&st.pool).await?;
     if r.rows_affected() == 0 {
-        return Err(ApiError::not_found("notification trigger"));
+        return Err(ApiError::not_found("Regel"));
     }
     audit(&st.pool, &c, "delete", "notification_trigger", Some(id), Value::Null).await;
     st.engine.request_reload();

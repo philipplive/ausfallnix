@@ -77,7 +77,7 @@ pub struct SparkReq {
 /// Verlauf des Hauptkanals für mehrere Sensoren, als Werte-Arrays mit fester Schrittweite.
 pub async fn sparklines(State(st): State<AppState>, Json(req): Json<SparkReq>) -> ApiResult<Json<Value>> {
     if req.ids.len() > 1000 {
-        return Err(ApiError::bad("at most 1000 ids"));
+        return Err(ApiError::bad("Höchstens 1000 IDs"));
     }
     let hours = req.hours.unwrap_or(24).clamp(1, 24 * 90);
     let (table, step) = if hours <= 48 { ("measurements_5m", 300) } else { ("measurements_1h", 3600) };
@@ -148,7 +148,7 @@ pub async fn static_file(uri: Uri) -> Response {
         // SPA: alles Unbekannte liefert index.html (Routing per Hash im Browser)
         None => match Assets::get("index.html") {
             Some(f) => (f, "index.html"),
-            None => return (StatusCode::NOT_FOUND, "UI not built (ui/dist missing)").into_response(),
+            None => return (StatusCode::NOT_FOUND, "Oberfläche nicht gebaut (ui/dist fehlt)").into_response(),
         },
     };
     let mime = file.metadata.mimetype().to_string();

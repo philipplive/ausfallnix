@@ -76,9 +76,9 @@ fn shared_client(verify_tls: bool, follow_redirects: bool) -> Result<reqwest::Cl
 impl Http {
     pub fn new(cfg: Config, host: &str, timeout: Duration) -> Result<Self, String> {
         let url = cfg.url.clone().unwrap_or_else(|| format!("http://{host}/"));
-        let url = reqwest::Url::parse(&url).map_err(|e| format!("invalid url '{url}': {e}"))?;
+        let url = reqwest::Url::parse(&url).map_err(|e| format!("Ungültige url '{url}': {e}"))?;
         let method = reqwest::Method::from_bytes(cfg.method.to_uppercase().as_bytes())
-            .map_err(|_| format!("invalid method '{}'", cfg.method))?;
+            .map_err(|_| format!("Ungültige method '{}'", cfg.method))?;
         let client = shared_client(cfg.verify_tls, cfg.follow_redirects)?;
         Ok(Self { cfg, url, method, client, timeout })
     }
@@ -115,7 +115,7 @@ impl Http {
                     body.extend_from_slice(&c);
                 }
                 Ok(None) => break,
-                Err(e) => return Outcome::down(format!("reading body: {}", error_chain(&e.without_url()))),
+                Err(e) => return Outcome::down(format!("Lesen der Antwort: {}", error_chain(&e.without_url()))),
             }
         }
         drop(resp);
@@ -139,13 +139,13 @@ impl Http {
             let text = String::from_utf8_lossy(&body);
             if let Some(k) = &self.cfg.keyword {
                 if !text.contains(k.as_str()) {
-                    let note = if truncated { ", only the first 10 MB were searched" } else { "" };
-                    return Outcome::down_with(format!("keyword '{k}' not found (HTTP {}{note})", status.as_u16()), values);
+                    let note = if truncated { ", nur die ersten 10 MB durchsucht" } else { "" };
+                    return Outcome::down_with(format!("Text '{k}' nicht gefunden (HTTP {}{note})", status.as_u16()), values);
                 }
             }
             if let Some(k) = &self.cfg.keyword_absent {
                 if text.contains(k.as_str()) {
-                    return Outcome::down_with(format!("forbidden keyword '{k}' found"), values);
+                    return Outcome::down_with(format!("Unerwünschter Text '{k}' gefunden"), values);
                 }
             }
         }

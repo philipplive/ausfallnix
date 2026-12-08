@@ -353,7 +353,7 @@ impl Engine {
     async fn deliver(&self, target: &Target, payload: &Value) -> Result<(), String> {
         let req = match target.kind.as_str() {
             "webhook" => {
-                let url = target.config.get("url").and_then(Value::as_str).ok_or("webhook: url missing")?;
+                let url = target.config.get("url").and_then(Value::as_str).ok_or("Webhook: url fehlt")?;
                 let mut req = self.http.post(url).json(payload);
                 if let Some(h) = target.config.get("headers").and_then(Value::as_object) {
                     for (k, v) in h {
@@ -364,7 +364,7 @@ impl Engine {
                 }
                 req
             }
-            other => return Err(format!("unknown target kind '{other}'")),
+            other => return Err(format!("Unbekannte Zielart '{other}'")),
         };
         // without_url: die URL ist bei vielen Webhooks selbst das Geheimnis und gehört nicht in Log und Protokoll
         let resp = req.send().await.map_err(|e| e.without_url().to_string())?;

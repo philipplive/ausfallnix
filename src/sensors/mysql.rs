@@ -52,10 +52,10 @@ pub struct Mysql {
 impl Mysql {
     pub fn new(cfg: Config, host: &str, timeout: Duration) -> Result<Self, String> {
         if cfg.username.trim().is_empty() {
-            return Err("username must not be empty".into());
+            return Err("username darf nicht leer sein".into());
         }
         let ssl = MySqlSslMode::from_str(&cfg.ssl_mode.replace('_', "-")).map_err(|_| {
-            format!("ssl_mode must be one of disabled, preferred, required, verify_ca, verify_identity (got '{}')", cfg.ssl_mode)
+            format!("ssl_mode muss disabled, preferred, required, verify_ca oder verify_identity sein (erhalten: '{}')", cfg.ssl_mode)
         })?;
         let mut opts = MySqlConnectOptions::new()
             .host(host)
@@ -82,7 +82,7 @@ impl Mysql {
     pub async fn run(&self) -> Outcome {
         match tokio::time::timeout(self.timeout, self.check()).await {
             Ok(o) => o,
-            Err(_) => Outcome::down("timeout"),
+            Err(_) => Outcome::down("Zeitüberschreitung"),
         }
     }
 
@@ -110,7 +110,7 @@ impl Mysql {
         let _ = conn.close().await;
         let row = match row {
             Ok(r) => r,
-            Err(e) => return Outcome::down_with(format!("query failed: {}", describe(&e)), values),
+            Err(e) => return Outcome::down_with(format!("Abfrage fehlgeschlagen: {}", describe(&e)), values),
         };
         values.push(ChannelValue { spec: QUERY_TIME, value: query_ms });
 
@@ -118,12 +118,12 @@ impl Mysql {
         if let Some(exp) = &self.expected {
             match &first {
                 Some(v) if v.contains(exp.as_str()) => {}
-                Some(v) => return Outcome::down_with(format!("expected '{exp}', got '{}'", truncate(v)), values),
-                None => return Outcome::down_with(format!("expected '{exp}', query returned no value"), values),
+                Some(v) => return Outcome::down_with(format!("erwartet '{exp}', erhalten '{}'", truncate(v)), values),
+                None => return Outcome::down_with(format!("erwartet '{exp}', Abfrage lieferte keinen Wert"), values),
             }
         }
         let result = first.map(|v| format!(" → {}", truncate(&v))).unwrap_or_default();
-        Outcome::up(format!("login ok ({connect:.0} ms), query {query_ms:.0} ms{result}"), values)
+        Outcome::up(format!("Anmeldung ok ({connect:.0} ms), Abfrage {query_ms:.0} ms{result}"), values)
     }
 }
 

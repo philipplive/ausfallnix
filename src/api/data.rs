@@ -21,7 +21,7 @@ fn parse_time(s: Option<&str>, default: DateTime<Utc>) -> ApiResult<DateTime<Utc
     }
     if let Some(rel) = s.strip_prefix('-') {
         let (num, unit) = rel.split_at(rel.find(|c: char| !c.is_ascii_digit()).unwrap_or(rel.len()));
-        let n: i64 = num.parse().map_err(|_| ApiError::bad(format!("invalid relative time '{s}'")))?;
+        let n: i64 = num.parse().map_err(|_| ApiError::bad(format!("Ungültige relative Zeit '{s}'")))?;
         // try_* und checked_*: riesige Werte ergeben 400 statt eines Panics
         let d = match unit {
             "s" => Duration::try_seconds(n),
@@ -29,15 +29,15 @@ fn parse_time(s: Option<&str>, default: DateTime<Utc>) -> ApiResult<DateTime<Utc
             "h" | "" => Duration::try_hours(n),
             "d" => Duration::try_days(n),
             "w" => Duration::try_weeks(n),
-            _ => return Err(ApiError::bad(format!("invalid unit in '{s}' (s, m, h, d, w)"))),
+            _ => return Err(ApiError::bad(format!("Ungültige Einheit in '{s}' (s, m, h, d, w)"))),
         };
         return d
             .and_then(|d| Utc::now().checked_sub_signed(d))
-            .ok_or_else(|| ApiError::bad(format!("relative time '{s}' is out of range")));
+            .ok_or_else(|| ApiError::bad(format!("Relative Zeit '{s}' liegt ausserhalb des gültigen Bereichs")));
     }
     DateTime::parse_from_rfc3339(s)
         .map(|d| d.with_timezone(&Utc))
-        .map_err(|_| ApiError::bad(format!("invalid time '{s}' (RFC 3339, 'now' or e.g. '-24h')")))
+        .map_err(|_| ApiError::bad(format!("Ungültige Zeit '{s}' (RFC 3339, 'now' oder z.B. '-24h')")))
 }
 
 #[derive(Deserialize, Default)]
@@ -60,10 +60,10 @@ const DAY: i64 = 86_400;
 impl RangeQuery {
     fn range(&self, default_span: Duration) -> ApiResult<(DateTime<Utc>, DateTime<Utc>)> {
         let to = parse_time(self.to.as_deref(), Utc::now())?;
-        let default_from = to.checked_sub_signed(default_span).ok_or_else(|| ApiError::bad("'to' is out of range"))?;
+        let default_from = to.checked_sub_signed(default_span).ok_or_else(|| ApiError::bad("'to' liegt ausserhalb des gültigen Bereichs"))?;
         let from = parse_time(self.from.as_deref(), default_from)?;
         if from >= to {
-            return Err(ApiError::bad("'from' must be before 'to'"));
+            return Err(ApiError::bad("'from' muss vor 'to' liegen"));
         }
         Ok((from, to))
     }
@@ -83,7 +83,7 @@ impl RangeQuery {
                     "1h"
                 }
             }
-            other => return Err(ApiError::bad(format!("invalid resolution '{other}' (raw, 5m, 1h, auto)"))),
+            other => return Err(ApiError::bad(format!("Ungültige Auflösung '{other}' (raw, 5m, 1h, auto)"))),
         })
     }
 
@@ -91,7 +91,7 @@ impl RangeQuery {
         match self.format.as_deref().unwrap_or("rows") {
             "rows" => Ok(false),
             "columns" => Ok(true),
-            other => Err(ApiError::bad(format!("invalid format '{other}' (rows, columns)"))),
+            other => Err(ApiError::bad(format!("Ungültiges Format '{other}' (rows, columns)"))),
         }
     }
 
@@ -99,7 +99,7 @@ impl RangeQuery {
     /// dass der Zeitraum höchstens so viele Punkte pro Kanal ergibt.
     fn step(&self, resolution: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> ApiResult<Option<i64>> {
         if self.max_points.is_some_and(|m| m < 1) {
-            return Err(ApiError::bad("max_points must be at least 1"));
+            return Err(ApiError::bad("max_points muss mindestens 1 sein"));
         }
         let base = match resolution {
             "5m" => 300,
@@ -269,7 +269,7 @@ pub async fn channel_data(State(st): State<AppState>, Path(id): Path<i64>, Query
         .bind(id)
         .fetch_optional(&st.pool)
         .await?
-        .ok_or(ApiError::not_found("channel"))?;
+        .ok_or(ApiError::not_found("Kanal"))?;
     let (from, to) = q.range(Duration::hours(24))?;
     let res = q.resolution(from, to)?;
     let step = q.step(res, from, to)?;
@@ -400,7 +400,7 @@ pub async fn uptime(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Q
         "sensor_id": id, "from": from, "to": to,
         "seconds": secs,
         "uptime_percent": uptime,
-        "note": "uptime = (up+warning+unusual) / (up+warning+unusual+down); paused/unknown excluded",
+        "note": "uptime = (up+warning+unusual) / (up+warning+unusual+down); paused/unknown werden nicht gezählt",
     })))
 }
 

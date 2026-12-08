@@ -35,7 +35,7 @@
       <!-- svelte-ignore a11y_autofocus -->
       <input type="password" bind:value={key} autocomplete="current-password" placeholder="ax_…" autofocus />
     </label>
-    {#if error}<p class="err">{error === 'invalid API key' ? 'Ungültiger oder widerrufener API-Key' : error}</p>{/if}
+    {#if error}<p class="err">{error}</p>{/if}
     <button class="primary" type="submit" disabled={busy || !key.trim()}>
       <Icon name="lock" size={15} />{busy ? 'Anmelden …' : 'Anmelden'}
     </button>

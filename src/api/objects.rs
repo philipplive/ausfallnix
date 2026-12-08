@@ -50,7 +50,7 @@ async fn restore_secrets(pool: &PgPool, kind: ObjectKind, id: i64, settings: &mu
             Some(v) => {
                 snmp.insert(k, v.clone());
             }
-            None => return Err(ApiError::bad(format!("snmp.{k}: no stored value to keep; send the real value"))),
+            None => return Err(ApiError::bad(format!("snmp.{k}: kein gespeicherter Wert vorhanden; bitte den echten Wert senden"))),
         }
     }
     Ok(())
@@ -63,7 +63,7 @@ fn reject_masked_config(config: &Value) -> ApiResult<()> {
 
 fn non_empty(name: &str, field: &str) -> ApiResult<()> {
     if name.trim().is_empty() {
-        return Err(ApiError::bad(format!("{field} must not be empty")));
+        return Err(ApiError::bad(format!("{field} darf nicht leer sein")));
     }
     Ok(())
 }
@@ -76,7 +76,7 @@ async fn root_group(pool: &PgPool) -> ApiResult<i64> {
 async fn check_cycles(conn: &mut PgConnection) -> ApiResult<()> {
     let topo = topology::load(conn).await?;
     if let Some(cycle) = topo.find_cycle() {
-        return Err(ApiError::bad(format!("dependency cycle between sensors {cycle:?}")));
+        return Err(ApiError::bad(format!("Zyklische Abhängigkeit zwischen den Sensoren {cycle:?}")));
     }
     Ok(())
 }
@@ -122,7 +122,7 @@ pub async fn get_group(State(st): State<AppState>, Path(id): Path<i64>) -> ApiRe
         .bind(id)
         .fetch_optional(&st.pool)
         .await?
-        .ok_or(ApiError::not_found("group"))?;
+        .ok_or(ApiError::not_found("Gruppe"))?;
     Ok(Json(row))
 }
 
@@ -187,9 +187,9 @@ pub async fn update_group(
             .bind(id)
             .fetch_optional(&st.pool)
             .await?
-            .ok_or(ApiError::not_found("group"))?;
+            .ok_or(ApiError::not_found("Gruppe"))?;
         if is_root {
-            return Err(ApiError::bad("the root group cannot be moved"));
+            return Err(ApiError::bad("Die Root-Gruppe kann nicht verschoben werden"));
         }
         // Neuer Parent darf nicht die Gruppe selbst oder ein Nachfahre sein
         let descendant: bool = sqlx::query_scalar(
@@ -202,7 +202,7 @@ pub async fn update_group(
         .fetch_one(&st.pool)
         .await?;
         if descendant {
-            return Err(ApiError::bad("a group cannot be moved into itself or one of its subgroups"));
+            return Err(ApiError::bad("Eine Gruppe kann nicht in sich selbst oder eine ihrer Untergruppen verschoben werden"));
         }
     }
     let mut tx = st.pool.begin().await?;
@@ -222,7 +222,7 @@ pub async fn update_group(
     .bind(b.position)
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or(ApiError::not_found("group"))?;
+    .ok_or(ApiError::not_found("Gruppe"))?;
     if b.parent_id.is_some() {
         // Verschieben ändert die geerbten Abhängigkeiten aller Sensoren darunter
         check_cycles(&mut tx).await?;
@@ -239,7 +239,7 @@ pub async fn delete_group(State(st): State<AppState>, Extension(c): Extension<Ca
         .execute(&st.pool)
         .await?;
     if r.rows_affected() == 0 {
-        return Err(ApiError::bad("group not found or is the root group"));
+        return Err(ApiError::bad("Gruppe nicht gefunden oder Root-Gruppe"));
     }
     audit(&st.pool, &c, "delete", "group", Some(id), Value::Null).await;
     st.engine.request_reload();
@@ -294,7 +294,7 @@ pub async fn get_device(State(st): State<AppState>, Path(id): Path<i64>) -> ApiR
         .bind(id)
         .fetch_optional(&st.pool)
         .await?
-        .ok_or(ApiError::not_found("device"))?;
+        .ok_or(ApiError::not_found("Gerät"))?;
     Ok(Json(row))
 }
 
@@ -363,7 +363,7 @@ pub async fn update_device(
             .fetch_one(&mut *tx)
             .await?;
         if !ok {
-            return Err(ApiError::bad("master_sensor_id must be a sensor of this device"));
+            return Err(ApiError::bad("master_sensor_id muss ein Sensor dieses Geräts sein"));
         }
     }
     let row: Device = sqlx::query_as(&format!(
@@ -385,7 +385,7 @@ pub async fn update_device(
     .bind(b.master_sensor_id.clone().value())
     .fetch_optional(&mut *tx)
     .await?
-    .ok_or(ApiError::not_found("device"))?;
+    .ok_or(ApiError::not_found("Gerät"))?;
     // Master-Sensor oder Verschieben in eine andere Gruppe ändern die effektiven Abhängigkeiten
     if b.master_sensor_id.is_present() || b.group_id.is_some() {
         check_cycles(&mut tx).await?;
@@ -408,7 +408,7 @@ pub async fn update_device(
 pub async fn delete_device(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let r = sqlx::query("DELETE FROM devices WHERE id = $1").bind(id).execute(&st.pool).await?;
     if r.rows_affected() == 0 {
-        return Err(ApiError::not_found("device"));
+        return Err(ApiError::not_found("Gerät"));
     }
     audit(&st.pool, &c, "delete", "device", Some(id), Value::Null).await;
     st.engine.request_reload();
@@ -474,7 +474,7 @@ fn parse_statuses(s: &str) -> ApiResult<Vec<Status>> {
     s.split(',')
         .map(str::trim)
         .filter(|x| !x.is_empty())
-        .map(|x| Status::parse(x).ok_or_else(|| ApiError::bad(format!("invalid status '{x}'"))))
+        .map(|x| Status::parse(x).ok_or_else(|| ApiError::bad(format!("Ungültiger Status '{x}'"))))
         .collect()
 }
 
@@ -549,7 +549,7 @@ async fn fetch_sensor(st: &AppState, id: i64) -> ApiResult<Sensor> {
         .bind(id)
         .fetch_optional(&st.pool)
         .await?
-        .ok_or(ApiError::not_found("sensor"))?;
+        .ok_or(ApiError::not_found("Sensor"))?;
     s.apply_live(st.engine.live_state(id));
     Ok(s)
 }
@@ -625,7 +625,7 @@ pub async fn update_sensor(
             .bind(id)
             .fetch_optional(&st.pool)
             .await?
-            .ok_or(ApiError::not_found("sensor"))?;
+            .ok_or(ApiError::not_found("Sensor"))?;
         // Formulare schicken maskierte Passwörter (`********`) unverändert zurück
         crate::models::unmask_config(cfg, Some(&stored)).map_err(ApiError::bad)?;
         sensors::prepare(&t, cfg, Some(&stored));
@@ -638,7 +638,7 @@ pub async fn update_sensor(
             .fetch_one(&mut *tx)
             .await?;
         if !exists {
-            return Err(ApiError::bad(format!("device {dev} not found")));
+            return Err(ApiError::bad(format!("Gerät {dev} nicht gefunden")));
         }
         // War der Sensor Master-Sensor seines bisherigen Geräts, dort aufheben
         sqlx::query("UPDATE devices SET master_sensor_id = NULL, updated_at = now() WHERE master_sensor_id = $1 AND id <> $2")
@@ -669,7 +669,7 @@ pub async fn update_sensor(
     .execute(&mut *tx)
     .await?;
     if r.rows_affected() == 0 {
-        return Err(ApiError::not_found("sensor"));
+        return Err(ApiError::not_found("Sensor"));
     }
     if b.device_id.is_some() {
         // Auf dem neuen Gerät erbt der Sensor dessen Abhängigkeiten und Master-Sensor
@@ -684,7 +684,7 @@ pub async fn update_sensor(
 pub async fn delete_sensor(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let r = sqlx::query("DELETE FROM sensors WHERE id = $1").bind(id).execute(&st.pool).await?;
     if r.rows_affected() == 0 {
-        return Err(ApiError::not_found("sensor"));
+        return Err(ApiError::not_found("Sensor"));
     }
     audit(&st.pool, &c, "delete", "sensor", Some(id), Value::Null).await;
     st.engine.request_reload();
@@ -692,7 +692,7 @@ pub async fn delete_sensor(State(st): State<AppState>, Extension(c): Extension<C
 }
 
 pub async fn check_now(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
-    if st.engine.check_now(id) { Ok(StatusCode::ACCEPTED) } else { Err(ApiError::not_found("sensor")) }
+    if st.engine.check_now(id) { Ok(StatusCode::ACCEPTED) } else { Err(ApiError::not_found("Sensor")) }
 }
 
 #[derive(Deserialize, Default)]
@@ -757,7 +757,7 @@ pub async fn get_channel(State(st): State<AppState>, Path(id): Path<i64>) -> Api
         .bind(id)
         .fetch_optional(&st.pool)
         .await?
-        .ok_or(ApiError::not_found("channel"))?;
+        .ok_or(ApiError::not_found("Kanal"))?;
     Ok(Json(row))
 }
 
@@ -806,7 +806,7 @@ pub async fn update_channel(
     .bind(l.as_ref().and_then(|l| l.message.clone()))
     .fetch_optional(&st.pool)
     .await?
-    .ok_or(ApiError::not_found("channel"))?;
+    .ok_or(ApiError::not_found("Kanal"))?;
     audit(&st.pool, &c, "update", "channel", Some(id), json!({ "name": b.name, "limits": b.limits })).await;
     st.engine.request_reload();
     Ok(Json(row))
@@ -838,7 +838,7 @@ pub async fn pause(
         (None, Some(d)) if d > 0 => Some(
             chrono::Duration::try_seconds(d)
                 .and_then(|d| Utc::now().checked_add_signed(d))
-                .ok_or_else(|| ApiError::bad("duration_seconds is out of range"))?,
+                .ok_or_else(|| ApiError::bad("duration_seconds liegt ausserhalb des gültigen Bereichs"))?,
         ),
         _ => None,
     };
@@ -978,7 +978,7 @@ pub async fn put_dependencies(
 ) -> ApiResult<StatusCode> {
     ensure_object(&st.pool, kind, id).await?;
     if kind == ObjectKind::Sensor && b.sensor_ids.contains(&id) {
-        return Err(ApiError::bad("a sensor cannot depend on itself"));
+        return Err(ApiError::bad("Ein Sensor kann nicht von sich selbst abhängen"));
     }
     let mut tx = st.pool.begin().await?;
     sqlx::query("DELETE FROM dependencies WHERE object_kind = $1::object_kind AND object_id = $2")
@@ -1068,8 +1068,8 @@ pub async fn tree(State(st): State<AppState>, Query(q): Query<TreeQuery>) -> Api
     }
 
     let start = match q.group_id {
-        Some(id) => groups.iter().find(|g| g.0 == id).ok_or(ApiError::not_found("group"))?,
-        None => groups.iter().find(|g| g.1.is_none()).ok_or(ApiError::not_found("root group"))?,
+        Some(id) => groups.iter().find(|g| g.0 == id).ok_or(ApiError::not_found("Gruppe"))?,
+        None => groups.iter().find(|g| g.1.is_none()).ok_or(ApiError::not_found("Root-Gruppe"))?,
     };
 
     fn build_group(
@@ -1184,24 +1184,24 @@ fn unique_names<'a>(names: impl IntoIterator<Item = &'a str>, what: &str, parent
     let mut seen = std::collections::HashSet::new();
     for n in names {
         if !seen.insert(n) {
-            return Err(ApiError::bad(format!("{parent}: {what} name '{n}' is used more than once")));
+            return Err(ApiError::bad(format!("{parent}: {what} '{n}' kommt mehrfach vor")));
         }
     }
     Ok(())
 }
 
 fn validate_import(g: &ImportGroup) -> ApiResult<()> {
-    non_empty(&g.name, "group name")?;
+    non_empty(&g.name, "Gruppenname")?;
     validate_settings(&g.settings)?;
-    unique_names(g.devices.iter().map(|d| d.name.as_str()), "device", &g.name)?;
-    unique_names(g.groups.iter().map(|x| x.name.as_str()), "group", &g.name)?;
+    unique_names(g.devices.iter().map(|d| d.name.as_str()), "Gerätename", &g.name)?;
+    unique_names(g.groups.iter().map(|x| x.name.as_str()), "Gruppenname", &g.name)?;
     for d in &g.devices {
-        unique_names(d.sensors.iter().map(|s| s.name.as_str()), "sensor", &d.name)?;
-        non_empty(&d.name, "device name")?;
-        non_empty(&d.host, "device host")?;
+        unique_names(d.sensors.iter().map(|s| s.name.as_str()), "Sensorname", &d.name)?;
+        non_empty(&d.name, "Gerätename")?;
+        non_empty(&d.host, "Geräte-Host")?;
         validate_settings(&d.settings)?;
         for s in &d.sensors {
-            non_empty(&s.name, "sensor name")?;
+            non_empty(&s.name, "Sensorname")?;
             validate_settings(&s.settings)?;
             // Mit ergänztem Token prüfen (ein Heartbeat-Sensor darf ohne Token importiert werden)
             let mut cfg = s.config.clone();
@@ -1212,7 +1212,7 @@ fn validate_import(g: &ImportGroup) -> ApiResult<()> {
         }
         if let Some(m) = &d.master_sensor {
             if !d.sensors.iter().any(|s| &s.name == m) {
-                return Err(ApiError::bad(format!("{}: master_sensor '{m}' not in sensors", d.name)));
+                return Err(ApiError::bad(format!("{}: master_sensor '{m}' ist nicht unter sensors", d.name)));
             }
         }
     }
@@ -1224,7 +1224,7 @@ pub async fn import(
     Extension(c): Extension<Caller>,
     Json(b): Json<ImportReq>,
 ) -> ApiResult<Json<ImportStats>> {
-    unique_names(b.groups.iter().map(|g| g.name.as_str()), "group", "import")?;
+    unique_names(b.groups.iter().map(|g| g.name.as_str()), "Gruppenname", "import")?;
     b.groups.iter().try_for_each(validate_import)?;
     let parent = match b.parent_group_id {
         Some(p) => {

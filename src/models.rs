@@ -214,21 +214,21 @@ const SNMP_SECRETS: [&str; 3] = ["community", "auth_password", "priv_password"];
 
 impl SettingsPatch {
     pub fn validate(v: &Value) -> Result<(), String> {
-        let s: SettingsPatch = serde_json::from_value(v.clone()).map_err(|e| format!("invalid settings: {e}"))?;
+        let s: SettingsPatch = serde_json::from_value(v.clone()).map_err(|e| format!("Ungültige Einstellungen: {e}"))?;
         if s.interval_seconds.is_some_and(|i| !(MIN_INTERVAL_SECS..=MAX_INTERVAL_SECS).contains(&i)) {
-            return Err(format!("interval_seconds must be between {MIN_INTERVAL_SECS} and {MAX_INTERVAL_SECS}"));
+            return Err(format!("interval_seconds muss zwischen {MIN_INTERVAL_SECS} und {MAX_INTERVAL_SECS} liegen"));
         }
         if s.retries.is_some_and(|r| r > MAX_RETRIES) {
-            return Err(format!("retries must be <= {MAX_RETRIES}"));
+            return Err(format!("retries darf höchstens {MAX_RETRIES} sein"));
         }
         if s.timeout_seconds.is_some_and(|t| t == 0 || t > 300) {
-            return Err("timeout_seconds must be between 1 and 300".into());
+            return Err("timeout_seconds muss zwischen 1 und 300 liegen".into());
         }
         if let Some(snmp) = &s.snmp {
             let check = |field: &str, val: &Option<String>, allowed: &[&str]| -> Result<(), String> {
                 match val {
                     Some(x) if !allowed.contains(&x.to_lowercase().as_str()) => {
-                        Err(format!("snmp.{field} must be one of {allowed:?}"))
+                        Err(format!("snmp.{field} muss einer der Werte {allowed:?} sein"))
                     }
                     _ => Ok(()),
                 }
@@ -238,7 +238,7 @@ impl SettingsPatch {
             check("priv_protocol", &snmp.priv_protocol, &["des", "aes128", "aes192", "aes256"])?;
             for secret in [&snmp.community, &snmp.auth_password, &snmp.priv_password].into_iter().flatten() {
                 if secret == SECRET_MASK {
-                    return Err("snmp secrets must not be the mask '********'; send the real value or omit the field".into());
+                    return Err("SNMP-Geheimnisse dürfen nicht die Maske '********' sein; echten Wert senden oder Feld weglassen".into());
                 }
             }
         }
@@ -300,7 +300,7 @@ pub fn mask_config(config: &mut Value) {
 /// eingesetzt. Ohne gespeicherten Wert (neuer Sensor, neuer Header) ist die Maske ein Fehler.
 pub fn unmask_config(config: &mut Value, stored: Option<&Value>) -> Result<(), String> {
     let Some(o) = config.as_object_mut() else { return Ok(()) };
-    let missing = |what: &str| format!("config.{what}: no stored value to keep; send the real value instead of '{SECRET_MASK}'");
+    let missing = |what: &str| format!("config.{what}: kein gespeicherter Wert vorhanden; bitte den echten Wert statt '{SECRET_MASK}' senden");
     for k in CONFIG_SECRETS {
         if o.get(k).and_then(Value::as_str) == Some(SECRET_MASK) {
             let old = stored.and_then(|s| s.get(k)).filter(|v| v.is_string()).ok_or_else(|| missing(k))?;
@@ -317,7 +317,7 @@ pub fn unmask_config(config: &mut Value, stored: Option<&Value>) -> Result<(), S
     if let Some(Value::String(url)) = o.get_mut("url") {
         if let Some(r) = url_password_range(url).filter(|r| &url[r.clone()] == SECRET_MASK) {
             let old = stored.and_then(|s| s.get("url")).and_then(Value::as_str);
-            let pass = old.and_then(|u| url_password_range(u).map(|r| &u[r])).ok_or_else(|| missing("url (password)"))?;
+            let pass = old.and_then(|u| url_password_range(u).map(|r| &u[r])).ok_or_else(|| missing("url (Passwort)"))?;
             url.replace_range(r, pass);
         }
     }

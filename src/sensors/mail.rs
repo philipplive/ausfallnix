@@ -70,7 +70,7 @@ impl Mail {
             Some("none") => Tls::None,
             Some("starttls") => Tls::StartTls,
             Some("tls") | Some("ssl") => Tls::Implicit,
-            Some(o) => return Err(format!("tls must be none, starttls or tls (got '{o}')")),
+            Some(o) => return Err(format!("tls muss none, starttls oder tls sein (erhalten: '{o}')")),
         };
         let port = cfg.port.unwrap_or(match (proto, tls) {
             (Proto::Smtp, Tls::Implicit) => 465,
@@ -82,11 +82,11 @@ impl Mail {
             (Proto::Pop3, _) => 110,
         });
         if port == 0 {
-            return Err("port must not be 0".into());
+            return Err("port darf nicht 0 sein".into());
         }
         let login = match (cfg.username.filter(|u| !u.is_empty()), cfg.password) {
             (Some(u), Some(p)) => Some((u, p)),
-            (Some(_), None) => return Err("password is required when username is set".into()),
+            (Some(_), None) => return Err("password ist erforderlich, wenn username gesetzt ist".into()),
             _ => None,
         };
         Ok(Self {
@@ -116,7 +116,7 @@ impl Mail {
                 Outcome::up(format!("{msg} ({total:.0} ms)"), values)
             }
             Ok(Err(e)) => Outcome::down_with(e, values),
-            Err(_) => Outcome::down_with("timeout", values),
+            Err(_) => Outcome::down_with("Zeitüberschreitung", values),
         }
     }
 
@@ -145,7 +145,7 @@ impl Mail {
         };
         if let Some(exp) = &self.expect {
             if !banner.contains(exp.as_str()) {
-                return Err(format!("banner does not contain '{exp}': {}", short(&banner)));
+                return Err(format!("Begrüssung enthält '{exp}' nicht: {}", short(&banner)));
             }
         }
 
@@ -183,20 +183,20 @@ impl Mail {
                 Proto::Smtp => {
                     let token = base64(format!("\0{user}\0{pass}").as_bytes());
                     c.send(&format!("AUTH PLAIN {token}")).await?;
-                    c.smtp_reply(235).await.map_err(|e| format!("login failed: {e}"))?;
+                    c.smtp_reply(235).await.map_err(|e| format!("Anmeldung fehlgeschlagen: {e}"))?;
                 }
                 Proto::Imap => {
                     c.send(&format!("a2 LOGIN {} {}", imap_quote(user), imap_quote(pass))).await?;
-                    c.imap_tagged("a2").await.map_err(|e| format!("login failed: {e}"))?;
+                    c.imap_tagged("a2").await.map_err(|e| format!("Anmeldung fehlgeschlagen: {e}"))?;
                 }
                 Proto::Pop3 => {
                     c.send(&format!("USER {user}")).await?;
-                    c.expect_prefix("+OK").await.map_err(|e| format!("login failed: {e}"))?;
+                    c.expect_prefix("+OK").await.map_err(|e| format!("Anmeldung fehlgeschlagen: {e}"))?;
                     c.send(&format!("PASS {pass}")).await?;
-                    c.expect_prefix("+OK").await.map_err(|e| format!("login failed: {e}"))?;
+                    c.expect_prefix("+OK").await.map_err(|e| format!("Anmeldung fehlgeschlagen: {e}"))?;
                 }
             }
-            notes.push("Login ok");
+            notes.push("Anmeldung ok");
         }
 
         // Sauber abmelden (Fehler hier sind egal)
@@ -219,7 +219,7 @@ impl Mail {
         } else {
             config.dangerous().with_custom_certificate_verifier(Arc::new(AcceptAll)).with_no_client_auth()
         };
-        let name = ServerName::try_from(self.host.clone()).map_err(|e| format!("invalid host name: {e}"))?;
+        let name = ServerName::try_from(self.host.clone()).map_err(|e| format!("Ungültiger Hostname: {e}"))?;
         let tls = TlsConnector::from(Arc::new(config)).connect(name, io).await.map_err(|e| format!("TLS: {e}"))?;
         Ok(Box::new(tls))
     }
@@ -239,10 +239,10 @@ impl Conn {
         let mut buf = Vec::new();
         let n = (&mut self.r).take(MAX_LINE + 1).read_until(b'\n', &mut buf).await.map_err(|e| e.to_string())?;
         if n == 0 {
-            return Err("connection closed by server".into());
+            return Err("Verbindung vom Server geschlossen".into());
         }
         if buf.len() as u64 > MAX_LINE {
-            return Err("response line too long".into());
+            return Err("Antwortzeile zu lang".into());
         }
         Ok(String::from_utf8_lossy(&buf).trim_end().to_string())
     }
@@ -262,12 +262,12 @@ impl Conn {
             if first.is_empty() {
                 first = l.clone();
             }
-            let code: u16 = l.get(..3).and_then(|c| c.parse().ok()).ok_or_else(|| format!("invalid reply: {}", short(&l)))?;
+            let code: u16 = l.get(..3).and_then(|c| c.parse().ok()).ok_or_else(|| format!("Ungültige Antwort: {}", short(&l)))?;
             if l.as_bytes().get(3) == Some(&b'-') {
                 continue;
             }
             if code != expect {
-                return Err(format!("expected {expect}, got: {}", short(&l)));
+                return Err(format!("erwartet {expect}, erhalten: {}", short(&l)));
             }
             return Ok(first);
         }
@@ -275,7 +275,7 @@ impl Conn {
 
     async fn expect_prefix(&mut self, prefix: &str) -> Result<String, String> {
         let l = self.line().await?;
-        if l.starts_with(prefix) { Ok(l) } else { Err(format!("unexpected reply: {}", short(&l))) }
+        if l.starts_with(prefix) { Ok(l) } else { Err(format!("Unerwartete Antwort: {}", short(&l))) }
     }
 
     /// Wartet auf die getaggte IMAP-Antwort (ungetaggte "* …" werden übersprungen)

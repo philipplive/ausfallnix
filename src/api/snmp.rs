@@ -20,7 +20,7 @@ async fn device_client(st: &AppState, id: i64) -> ApiResult<Client> {
         // Gerät eben erst angelegt und noch nicht in der Topologie
         None => {
             let mut conn = st.pool.acquire().await?;
-            topology::load(&mut conn).await?.devices.remove(&id).ok_or(ApiError::not_found("device"))?
+            topology::load(&mut conn).await?.devices.remove(&id).ok_or(ApiError::not_found("Gerät"))?
         }
     };
     let creds = Creds::from_settings(&settings.snmp).map_err(ApiError::bad)?;

@@ -40,12 +40,12 @@ impl Creds {
             "1" => Version::V1,
             "2c" => Version::V2c,
             "3" => Version::V3,
-            other => return Err(format!("unsupported SNMP version '{other}'")),
+            other => return Err(format!("Nicht unterstützte SNMP-Version '{other}'")),
         };
         let port = snmp.get("port").and_then(Value::as_u64).unwrap_or(161) as u16;
 
         let security = if version == Version::V3 {
-            let user = s("username").ok_or("SNMPv3 requires snmp.username")?;
+            let user = s("username").ok_or("SNMPv3 erfordert snmp.username")?;
             let auth_password = s("auth_password");
             let auth_protocol = match s("auth_protocol").as_deref().unwrap_or("sha1") {
                 "md5" => v3::AuthProtocol::Md5,
@@ -54,7 +54,7 @@ impl Creds {
                 "sha256" => v3::AuthProtocol::Sha256,
                 "sha384" => v3::AuthProtocol::Sha384,
                 "sha512" => v3::AuthProtocol::Sha512,
-                other => return Err(format!("unsupported auth_protocol '{other}'")),
+                other => return Err(format!("Nicht unterstütztes auth_protocol '{other}'")),
             };
             let auth = match (&auth_password, s("priv_password")) {
                 (None, _) => v3::Auth::NoAuthNoPriv,
@@ -65,7 +65,7 @@ impl Creds {
                         "aes128" => v3::Cipher::Aes128,
                         "aes192" => v3::Cipher::Aes192,
                         "aes256" => v3::Cipher::Aes256,
-                        other => return Err(format!("unsupported priv_protocol '{other}'")),
+                        other => return Err(format!("Nicht unterstütztes priv_protocol '{other}'")),
                     },
                     privacy_password: priv_pw.into_bytes(),
                 },
@@ -159,7 +159,7 @@ pub fn parse_oid(s: &str) -> Result<Vec<u64>, String> {
     let arcs: Result<Vec<u64>, _> = s.trim().trim_start_matches('.').split('.').map(str::parse).collect();
     match arcs {
         Ok(a) if a.len() >= 2 && a[0] <= 2 => Ok(a),
-        _ => Err(format!("invalid OID '{s}' (expected numeric, e.g. 1.3.6.1.2.1.1.3.0)")),
+        _ => Err(format!("Ungültige OID '{s}' (numerisch erwartet, z.B. 1.3.6.1.2.1.1.3.0)")),
     }
 }
 
@@ -168,7 +168,7 @@ pub fn oid_string(oid: &[u64]) -> String {
 }
 
 fn to_oid(arcs: &[u64]) -> Result<Oid<'static>, String> {
-    Oid::from(arcs).map_err(|e| format!("invalid OID {}: {e:?}", oid_string(arcs)))
+    Oid::from(arcs).map_err(|e| format!("Ungültige OID {}: {e:?}", oid_string(arcs)))
 }
 
 fn with_index(base: &[u64], idx: u64) -> Vec<u64> {
@@ -222,7 +222,7 @@ impl Client {
             Version::V1 => AsyncSession::new_v1(addr, creds.community.as_bytes(), req_id).await,
             Version::V2c => AsyncSession::new_v2c(addr, creds.community.as_bytes(), req_id).await,
             Version::V3 => {
-                let sec = creds.security.clone().ok_or("SNMPv3 security missing")?;
+                let sec = creds.security.clone().ok_or("SNMPv3-Sicherheitsparameter fehlen")?;
                 AsyncSession::new_v3(addr, req_id, sec).await
             }
         }
@@ -232,8 +232,8 @@ impl Client {
         if creds.version == Version::V3 {
             match tokio::time::timeout(req_timeout * 2, client.sess.init()).await {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) => return Err(format!("SNMPv3 engine discovery failed: {e:?}")),
-                Err(_) => return Err("SNMPv3 engine discovery: timeout (no response)".into()),
+                Ok(Err(e)) => return Err(format!("SNMPv3-Engine-Discovery fehlgeschlagen: {e:?}")),
+                Err(_) => return Err("SNMPv3-Engine-Discovery: Zeitüberschreitung (keine Antwort)".into()),
             }
         }
         Ok(client)
@@ -265,7 +265,7 @@ impl Client {
             match tokio::time::timeout(self.req_timeout, fut).await {
                 Ok(Ok(r)) => return Ok(r),
                 Ok(Err(e)) => last_err = e,
-                Err(_) => last_err = "timeout (no response)".into(),
+                Err(_) => last_err = "Zeitüberschreitung (keine Antwort)".into(),
             }
         }
         Err(format!("SNMP: {last_err}"))
@@ -432,7 +432,7 @@ enum Kind {
 struct NoConfig {}
 
 fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
-    serde_json::from_value(v).map_err(|e| format!("invalid config: {e}"))
+    serde_json::from_value(v).map_err(|e| format!("Ungültige Konfiguration: {e}"))
 }
 
 impl SnmpProbe {
@@ -449,7 +449,7 @@ impl SnmpProbe {
                 parse::<NoConfig>(config)?;
                 Kind::Uptime
             }
-            other => return Err(format!("unknown sensor type '{other}'")),
+            other => return Err(format!("Unbekannter Sensortyp '{other}'")),
         };
         Ok(Self {
             host: host.to_string(),
@@ -462,7 +462,7 @@ impl SnmpProbe {
     pub async fn run(&self) -> Outcome {
         let creds = match &self.creds {
             Ok(c) => c,
-            Err(e) => return Outcome::down(format!("SNMP settings: {e}")),
+            Err(e) => return Outcome::down(format!("SNMP-Einstellungen: {e}")),
         };
         let mut client = match Client::connect(&self.host, creds, self.timeout).await {
             Ok(c) => c,
@@ -523,7 +523,7 @@ struct Custom {
 impl Custom {
     fn new(cfg: CustomConfig) -> Result<Self, String> {
         if cfg.channels.is_empty() || cfg.channels.len() > 50 {
-            return Err("channels must contain 1 to 50 entries".into());
+            return Err("channels muss 1 bis 50 Einträge enthalten".into());
         }
         let channels = cfg
             .channels
@@ -540,11 +540,11 @@ impl Custom {
         let mut values = Vec::new();
         let mut parts = Vec::new();
         for (i, (oid, ch)) in self.channels.iter().enumerate() {
-            let val = vars.iter().find(|(o, _)| o == oid).map(|(_, v)| v).ok_or_else(|| format!("{}: no value returned", ch.oid))?;
+            let val = vars.iter().find(|(o, _)| o == oid).map(|(_, v)| v).ok_or_else(|| format!("{}: kein Wert geliefert", ch.oid))?;
             if val.is_missing() {
-                return Ok(Outcome::down_with(format!("{} ({}): no such object", ch.name, ch.oid), values));
+                return Ok(Outcome::down_with(format!("{} ({}): Objekt existiert nicht", ch.name, ch.oid), values));
             }
-            let raw = val.as_f64().ok_or_else(|| format!("{} ({}): not numeric: '{}'", ch.name, ch.oid, val.as_text()))?;
+            let raw = val.as_f64().ok_or_else(|| format!("{} ({}): nicht numerisch: '{}'", ch.name, ch.oid, val.as_text()))?;
             let key = ch.key.clone().unwrap_or_else(|| ch.oid.trim_start_matches('.').to_string());
             let v = match ch.mode {
                 Mode::Absolute => Some(raw),
@@ -556,7 +556,7 @@ impl Custom {
                 values.push(ChannelValue { spec: dynamic(key, ch.name.clone(), ch.unit.clone(), i == 0), value: v });
             }
         }
-        let msg = if parts.is_empty() { "first sample, rates follow with the next poll".to_string() } else { parts.join(", ") };
+        let msg = if parts.is_empty() { "erste Messung, Raten folgen mit der nächsten Abfrage".to_string() } else { parts.join(", ") };
         Ok(Outcome::up(msg, values))
     }
 }
@@ -602,7 +602,7 @@ impl Traffic {
     fn new(cfg: TrafficConfig) -> Result<Self, String> {
         match (&cfg.if_index, &cfg.interface) {
             (Some(_), None) | (None, Some(_)) => {}
-            _ => return Err("exactly one of if_index or interface is required".into()),
+            _ => return Err("genau eines von if_index oder interface ist erforderlich".into()),
         }
         Ok(Self { index: Mutex::new(cfg.if_index), cfg, deltas: Deltas::default() })
     }
@@ -620,7 +620,7 @@ impl Traffic {
                 return Ok(idx);
             }
         }
-        Err(format!("interface '{name}' not found (ifName/ifDescr/ifAlias)"))
+        Err(format!("Interface '{name}' nicht gefunden (ifName/ifDescr/ifAlias)"))
     }
 
     async fn run(&self, client: &mut Client) -> Result<Outcome, String> {
@@ -661,7 +661,7 @@ impl Traffic {
             if self.cfg.interface.is_some() {
                 *self.index.lock().unwrap() = None;
             }
-            return Ok(Outcome::down(format!("interface index {idx} not found")));
+            return Ok(Outcome::down(format!("Interface-Index {idx} nicht gefunden")));
         }
         let name = match oids.get(9).map(&get) {
             Some(v) if !v.is_missing() && !v.as_text().is_empty() => v.as_text(),
@@ -714,12 +714,12 @@ impl Traffic {
                 7 => "lowerLayerDown",
                 _ => "unknown",
             };
-            return Ok(Outcome::down_with(format!("{name} (ifIndex {idx}) is {state}"), values));
+            return Ok(Outcome::down_with(format!("{name} (ifIndex {idx}) ist {state}"), values));
         }
 
         let msg = match (rate_in, rate_out) {
             (Some(i), Some(o)) => format!("{name}: in {}, out {}", fmt_bps(i), fmt_bps(o)),
-            _ => format!("{name}: first sample, rates follow with the next poll"),
+            _ => format!("{name}: erste Messung, Raten folgen mit der nächsten Abfrage"),
         };
         Ok(Outcome::up(msg, values))
     }
@@ -745,7 +745,7 @@ async fn cpu(client: &mut Client) -> Result<Outcome, String> {
         let avg = round2(loads.iter().sum::<f64>() / loads.len() as f64);
         let max = loads.iter().copied().fold(0.0, f64::max);
         return Ok(Outcome::up(
-            format!("{avg}% avg over {} cores, max {max}%", loads.len()),
+            format!("{avg}% Ø über {} Kerne, max. {max}%", loads.len()),
             vec![
                 ChannelValue { spec: CPU_LOAD, value: avg },
                 ChannelValue { spec: CPU_MAX, value: max },
@@ -760,7 +760,7 @@ async fn cpu(client: &mut Client) -> Result<Outcome, String> {
             let load = round2(100.0 - idle);
             Ok(Outcome::up(format!("{load}% (UCD ssCpuIdle)"), vec![ChannelValue { spec: CPU_LOAD, value: load }]))
         }
-        None => Ok(Outcome::down("neither HOST-RESOURCES hrProcessorLoad nor UCD ssCpuIdle available")),
+        None => Ok(Outcome::down("weder HOST-RESOURCES hrProcessorLoad noch UCD ssCpuIdle verfügbar")),
     }
 }
 
@@ -801,7 +801,7 @@ fn unsigned32(v: f64) -> f64 {
 impl Storage {
     fn new(cfg: StorageConfig) -> Result<Self, String> {
         if cfg.storage.trim().is_empty() {
-            return Err("storage must not be empty".into());
+            return Err("storage darf nicht leer sein".into());
         }
         Ok(Self { cfg, index: Mutex::new(None) })
     }
@@ -814,7 +814,7 @@ impl Storage {
                 let rows = client.walk(&col(HR_STORAGE_ENTRY, 3), 1000).await?;
                 let found = rows.iter().find(|(_, v)| v.as_text() == self.cfg.storage).map(|(o, _)| *o.last().unwrap());
                 let Some(i) = found else {
-                    return Ok(Outcome::down(format!("storage '{}' not found in hrStorageDescr", self.cfg.storage)));
+                    return Ok(Outcome::down(format!("Speicher '{}' nicht in hrStorageDescr gefunden", self.cfg.storage)));
                 };
                 *self.index.lock().unwrap() = Some(i);
                 i
@@ -826,18 +826,18 @@ impl Storage {
         let descr = get(&oids[0]);
         if descr.is_missing() || descr.as_text() != self.cfg.storage {
             *self.index.lock().unwrap() = None;
-            return Ok(Outcome::down(format!("storage '{}' changed index, re-resolving", self.cfg.storage)));
+            return Ok(Outcome::down(format!("Speicher '{}' hat den Index gewechselt, wird neu gesucht", self.cfg.storage)));
         }
         let units = get(&oids[1]).as_f64().unwrap_or(0.0);
         let size = unsigned32(get(&oids[2]).as_f64().unwrap_or(0.0)) * units;
         let used = unsigned32(get(&oids[3]).as_f64().unwrap_or(0.0)) * units;
         if size <= 0.0 {
-            return Ok(Outcome::down(format!("{}: size is 0", self.cfg.storage)));
+            return Ok(Outcome::down(format!("{}: Grösse ist 0", self.cfg.storage)));
         }
         let free = (size - used).max(0.0);
         let pct = round2(free / size * 100.0);
         Ok(Outcome::up(
-            format!("{}: {} free of {} ({pct}%)", self.cfg.storage, fmt_bytes(free), fmt_bytes(size)),
+            format!("{}: {} von {} frei ({pct}%)", self.cfg.storage, fmt_bytes(free), fmt_bytes(size)),
             vec![
                 ChannelValue { spec: FREE_PCT, value: pct },
                 ChannelValue { spec: FREE_BYTES, value: free },
@@ -869,11 +869,11 @@ async fn uptime(client: &mut Client) -> Result<Outcome, String> {
             Val::Timeticks(t) => Some(t as f64),
             _ => None,
         })
-        .ok_or("no uptime (hrSystemUptime / sysUpTime) available")?;
+        .ok_or("keine Uptime (hrSystemUptime / sysUpTime) verfügbar")?;
     let days = ticks / 100.0 / 86400.0;
     let name = get(SYS_NAME).as_text();
     Ok(Outcome::up(
-        format!("{name}: up {days:.2} days"),
+        format!("{name}: läuft seit {days:.2} Tagen"),
         vec![ChannelValue { spec: UPTIME, value: (days * 1000.0).round() / 1000.0 }],
     ))
 }
@@ -924,7 +924,7 @@ pub async fn interfaces(client: &mut Client) -> Result<Vec<InterfaceInfo>, Strin
         map.entry(i).or_insert_with(|| InterfaceInfo { if_index: i, ..Default::default() }).descr = v.as_text();
     }
     if map.is_empty() {
-        return Err("ifTable is empty or not accessible".into());
+        return Err("ifTable ist leer oder nicht zugänglich".into());
     }
     let fill = |map: &mut std::collections::BTreeMap<u64, InterfaceInfo>, rows: Vec<(u64, Val)>, f: &dyn Fn(&mut InterfaceInfo, Val)| {
         for (i, v) in rows {

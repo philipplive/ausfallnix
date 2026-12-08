@@ -124,7 +124,7 @@ fn is_name_error(e: &rustls::Error) -> bool {
 impl Ssl {
     pub fn new(cfg: Config, host: &str, timeout: Duration) -> Result<Self, String> {
         let sni = cfg.sni.unwrap_or_else(|| host.to_string());
-        let sni = ServerName::try_from(sni.clone()).map_err(|_| format!("invalid sni '{sni}'"))?;
+        let sni = ServerName::try_from(sni.clone()).map_err(|_| format!("Ungültiger sni '{sni}'"))?;
         Ok(Self {
             host: host.to_string(),
             port: cfg.port,
@@ -138,7 +138,7 @@ impl Ssl {
     pub async fn run(&self) -> Outcome {
         match tokio::time::timeout(self.timeout, self.check()).await {
             Ok(o) => o,
-            Err(_) => Outcome::down("timeout"),
+            Err(_) => Outcome::down("Zeitüberschreitung"),
         }
     }
 
@@ -157,16 +157,16 @@ impl Ssl {
         let start = Instant::now();
         let tls = match TlsConnector::from(Arc::new(config)).connect(self.sni.clone(), tcp).await {
             Ok(s) => s,
-            Err(e) => return Outcome::down(format!("TLS handshake: {e}")),
+            Err(e) => return Outcome::down(format!("TLS-Handshake: {e}")),
         };
         let handshake = ms(start.elapsed());
 
         let Some(der) = tls.get_ref().1.peer_certificates().and_then(|c| c.first()) else {
-            return Outcome::down("no certificate presented");
+            return Outcome::down("Kein Zertifikat erhalten");
         };
         let cert = match x509_parser::parse_x509_certificate(der) {
             Ok((_, c)) => c,
-            Err(e) => return Outcome::down(format!("cannot parse certificate: {e}")),
+            Err(e) => return Outcome::down(format!("Zertifikat nicht lesbar: {e}")),
         };
 
         let not_after = cert.validity().not_after.timestamp();
@@ -186,7 +186,7 @@ impl Ssl {
             ChannelValue { spec: DAYS, value: days },
             ChannelValue { spec: HANDSHAKE, value: handshake },
         ];
-        let summary = format!("CN={cn}, expires {expires} ({days:.0} days)");
+        let summary = format!("CN={cn}, läuft ab am {expires} ({days:.0} Tage)");
 
         if let Some(err) = verifier.error.lock().unwrap().take() {
             let relevant = if is_name_error(&err) { self.verify_hostname } else { self.verify_chain };

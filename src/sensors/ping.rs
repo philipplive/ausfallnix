@@ -41,7 +41,7 @@ fn client(ip: IpAddr) -> Result<&'static Client, String> {
     };
     cell.get_or_init(|| {
         let cfg = surge_ping::Config::builder().kind(kind).build();
-        Client::new(&cfg).map_err(|e| format!("cannot open ICMP socket: {e}"))
+        Client::new(&cfg).map_err(|e| format!("ICMP-Socket kann nicht geöffnet werden: {e}"))
     })
     .as_ref()
     .map_err(Clone::clone)
@@ -50,7 +50,7 @@ fn client(ip: IpAddr) -> Result<&'static Client, String> {
 impl Ping {
     pub fn new(cfg: Config, host: &str, timeout: Duration) -> Result<Self, String> {
         if cfg.count == 0 || cfg.count > 20 {
-            return Err("count must be between 1 and 20".into());
+            return Err("count muss zwischen 1 und 20 liegen".into());
         }
         let per_ping_timeout = (timeout / cfg.count as u32).clamp(Duration::from_millis(500), Duration::from_secs(2));
         Ok(Self { host: host.to_string(), count: cfg.count, per_ping_timeout })
@@ -80,7 +80,7 @@ impl Ping {
         let loss = lost as f64 * 100.0 / self.count as f64;
         if rtts.is_empty() {
             return Outcome::down_with(
-                format!("{ip}: 100% packet loss"),
+                format!("{ip}: 100% Paketverlust"),
                 vec![ChannelValue { spec: LOSS, value: loss }],
             );
         }
@@ -88,7 +88,7 @@ impl Ping {
         let min = *rtts.iter().min().unwrap();
         let max = *rtts.iter().max().unwrap();
         Outcome::up(
-            format!("{ip}: {:.1} ms, {loss:.0}% loss", ms(avg)),
+            format!("{ip}: {:.1} ms, {loss:.0}% Verlust", ms(avg)),
             vec![
                 ChannelValue { spec: PING_TIME, value: ms(avg) },
                 ChannelValue { spec: PING_MIN, value: ms(min) },

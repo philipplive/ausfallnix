@@ -89,10 +89,10 @@ pub struct Heartbeat {
 impl Heartbeat {
     pub fn new(cfg: Config) -> Result<Self, String> {
         if cfg.max_age_seconds == 0 {
-            return Err("max_age_seconds must be greater than 0".into());
+            return Err("max_age_seconds muss grösser als 0 sein".into());
         }
         if !valid_token(&cfg.token) {
-            return Err(format!("token must be {TOKEN_MIN}-{TOKEN_MAX} characters of A-Z, a-z, 0-9, '-' or '_'"));
+            return Err(format!("token muss {TOKEN_MIN}-{TOKEN_MAX} Zeichen aus A-Z, a-z, 0-9, '-' oder '_' haben"));
         }
         Ok(Self { token: cfg.token, max_age: Duration::from_secs(cfg.max_age_seconds), since: Utc::now() })
     }
@@ -111,20 +111,20 @@ fn evaluate(beat: Option<&Beat>, since: DateTime<Utc>, now: DateTime<Utc>, max_a
     let Some(b) = beat else {
         let waited = secs_between(since, now);
         return if waited > max {
-            Outcome::down(format!("no heartbeat received yet (waiting for {}, max {})", fmt_dur(waited), fmt_dur(max)))
+            Outcome::down(format!("noch kein Heartbeat empfangen (wartet seit {}, max. {})", fmt_dur(waited), fmt_dur(max)))
         } else {
-            Outcome::up("waiting for first heartbeat", Vec::new())
+            Outcome::up("wartet auf ersten Heartbeat", Vec::new())
         };
     };
     let age = secs_between(b.at, now);
     let values = vec![ChannelValue { spec: AGE, value: age as f64 }];
     let note = b.message.as_deref().map(|m| format!(": {m}")).unwrap_or_default();
     if !b.ok {
-        Outcome::down_with(format!("failure reported {} ago{note}", fmt_dur(age)), values)
+        Outcome::down_with(format!("Fehler gemeldet vor {}{note}", fmt_dur(age)), values)
     } else if age > max {
-        Outcome::down_with(format!("no heartbeat for {} (max {})", fmt_dur(age), fmt_dur(max)), values)
+        Outcome::down_with(format!("seit {} kein Heartbeat (max. {})", fmt_dur(age), fmt_dur(max)), values)
     } else {
-        Outcome::up(format!("last heartbeat {} ago{note}", fmt_dur(age)), values)
+        Outcome::up(format!("letzter Heartbeat vor {}{note}", fmt_dur(age)), values)
     }
 }
 
@@ -153,7 +153,7 @@ mod tests {
         let b = Beat { at: at(0), ok: true, message: Some("backup ok".into()) };
         let o = evaluate(Some(&b), at(-500), at(600), HOUR);
         assert!(o.ok);
-        assert_eq!(o.message, "last heartbeat 10 min ago: backup ok");
+        assert_eq!(o.message, "letzter Heartbeat vor 10 min: backup ok");
         assert_eq!(o.values[0].value, 600.0);
         // Genau an der Grenze gilt noch als rechtzeitig
         assert!(evaluate(Some(&b), at(0), at(3600), HOUR).ok);
@@ -164,7 +164,7 @@ mod tests {
         let b = Beat { at: at(0), ok: true, message: None };
         let o = evaluate(Some(&b), at(0), at(3601), HOUR);
         assert!(!o.ok);
-        assert_eq!(o.message, "no heartbeat for 1 h 0 min (max 1 h 0 min)");
+        assert_eq!(o.message, "seit 1 h 0 min kein Heartbeat (max. 1 h 0 min)");
         assert_eq!(o.values[0].value, 3601.0);
     }
 
@@ -173,7 +173,7 @@ mod tests {
         let b = Beat { at: at(0), ok: false, message: Some("exit 2".into()) };
         let o = evaluate(Some(&b), at(0), at(30), HOUR);
         assert!(!o.ok);
-        assert_eq!(o.message, "failure reported 30 s ago: exit 2");
+        assert_eq!(o.message, "Fehler gemeldet vor 30 s: exit 2");
     }
 
     #[test]
@@ -182,7 +182,7 @@ mod tests {
         assert!(o.ok && o.values.is_empty());
         let o = evaluate(None, at(0), at(2 * 86400), HOUR);
         assert!(!o.ok);
-        assert_eq!(o.message, "no heartbeat received yet (waiting for 2 d 0 h, max 1 h 0 min)");
+        assert_eq!(o.message, "noch kein Heartbeat empfangen (wartet seit 2 d 0 h, max. 1 h 0 min)");
         // Uhr zurückgestellt: kein negatives Alter
         assert!(evaluate(None, at(100), at(0), HOUR).ok);
     }
