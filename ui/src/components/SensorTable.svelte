@@ -8,7 +8,7 @@
   import { SEVERITY, S_DOWN, statusVar, STATUS_LABEL } from '../lib/status';
   import { ago, fmtValue, num } from '../lib/format';
   import { spark, want, getSpark } from '../lib/spark.svelte';
-  import { acknowledge, checkNow, resume, SENSOR_DRAG } from '../lib/actions';
+  import { acknowledge, checkNow, resume, SENSOR_DRAG, startDrag } from '../lib/actions';
   import VirtualList from './VirtualList.svelte';
   import StatusPill from './StatusPill.svelte';
   import Sparkline from './Sparkline.svelte';
@@ -103,11 +103,8 @@
 
   // Zeile(n) in den Objektbaum ziehen: ist die Zeile ausgewählt, werden alle ausgewählten verschoben
   function dragRow(e: DragEvent, id: number) {
-    if (!e.dataTransfer) return;
     const list = selected.has(id) ? [...selected] : [id];
-    e.dataTransfer.setData(SENSOR_DRAG, list.join(','));
-    e.dataTransfer.setData('text/plain', list.length > 1 ? `${list.length} Sensoren` : model.sName[model.sIdx.get(id) ?? 0]);
-    e.dataTransfer.effectAllowed = 'move';
+    startDrag(e, SENSOR_DRAG, list, list.length > 1 ? `${list.length} Sensoren` : model.sName[model.sIdx.get(id) ?? 0]);
   }
 
   const ids = $derived([...selected]);

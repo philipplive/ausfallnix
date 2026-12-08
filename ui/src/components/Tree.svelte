@@ -4,7 +4,8 @@
   import Icon from './Icon.svelte';
   // Virtualisierter Objektbaum: Gruppen → Geräte → Sensoren. Aufgeklappte Knoten werden gespeichert.
   import { live, model, M } from '../lib/store.svelte';
-  import { moveSensors, resume, SENSOR_DRAG } from '../lib/actions';
+  import { DEVICE_DRAG, dragging, endDrag, GROUP_DRAG, moveDevices, moveGroups, moveSensors, resume, SENSOR_DRAG, startDrag } from '../lib/actions';
+  import Modal from './Modal.svelte';
   import { go } from '../lib/router.svelte';
   import ContextMenu, { type MenuItem } from './ContextMenu.svelte';
   import ObjectEditor from './ObjectEditor.svelte';
@@ -99,15 +100,28 @@
     return false;
   }
 
-  // ---- Drag & Drop: Sensoren auf ein anderes Gerät ziehen ----
-  let dropDev = $state(-1); // Geräte-Index, über dem gerade gezogen wird
+  // ---- Drag & Drop: Sensoren auf Geräte, Geräte und Gruppen auf Gruppen ziehen ----
+  let dropDev = $state(-1); // Geräte-Index, über dem gerade ein Sensor gezogen wird
+  let dropGroup = $state(-1); // Gruppen-Index, über dem gerade ein Gerät oder eine Gruppe gezogen wird
+  // Gruppen verschieben nehmen ganze Teilbäume mit: erst nach Bestätigung
+  let moving = $state<{ ids: number[]; target: number } | null>(null);
+  let movingBusy = $state(false);
 
   function dragSensor(e: DragEvent, si: number) {
-    if (!e.dataTransfer) return;
-    e.dataTransfer.setData(SENSOR_DRAG, String(model.sId[si]));
-    e.dataTransfer.setData('text/plain', model.sName[si]);
-    e.dataTransfer.effectAllowed = 'move';
+    startDrag(e, SENSOR_DRAG, [model.sId[si]], model.sName[si]);
   }
+  function dragDevice(e: DragEvent, di: number) {
+    startDrag(e, DEVICE_DRAG, [model.dId[di]], model.dName[di]);
+  }
+  function dragGroup(e: DragEvent, gi: number) {
+    startDrag(e, GROUP_DRAG, [model.gId[gi]], model.gName[gi]);
+  }
+  function dragEnd() {
+    dropDev = -1;
+    dropGroup = -1;
+    endDrag();
+  }
+
   function over(e: DragEvent, di: number) {
     if (!can('write') || !e.dataTransfer?.types.includes(SENSOR_DRAG)) return;
     e.preventDefault();
@@ -132,12 +146,96 @@
         return si !== undefined && m.sDev[si] !== di;
       });
     if (!ids.length) return;
-    const key = 'd' + m.dId[di];
-    if (!expanded.has(key)) {
-      expanded = new Set([...expanded, key]);
-      save();
-    }
+    expand('d' + m.dId[di]);
     await moveSensors(ids, m.dId[di], `„${m.dName[di]}“ (${m.dHost[di]})`);
+  }
+
+  /** Darf die gezogene Gruppe hierhin? Nicht in sich selbst, einen Nachfahren oder den bisherigen Parent. */
+  function groupTargetOk(gi: number): boolean {
+    const m = model;
+    const path = m.groupPath(gi).map((g) => m.gId[g]);
+    return dragging.groups.every((id) => {
+      const src = m.gIdx.get(id);
+      return src !== undefined && !path.includes(id) && m.gParent[src] !== gi;
+    });
+  }
+  function overGroup(e: DragEvent, gi: number) {
+    const t = e.dataTransfer?.types;
+    if (!can('write') || !t) return;
+    if (!t.includes(DEVICE_DRAG) && !(t.includes(GROUP_DRAG) && groupTargetOk(gi))) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = 'move';
+    dropGroup = gi;
+  }
+  function leaveGroup(gi: number) {
+    if (dropGroup === gi) dropGroup = -1;
+  }
+  async function dropOnGroup(e: DragEvent, gi: number) {
+    const devRaw = e.dataTransfer?.getData(DEVICE_DRAG);
+    const grpRaw = e.dataTransfer?.getData(GROUP_DRAG);
+    dropGroup = -1;
+    if (!devRaw && !grpRaw) return;
+    e.preventDefault();
+    const m = model;
+    if (devRaw) {
+      // Geräte, die schon in der Zielgruppe sind, auslassen
+      const ids = devRaw
+        .split(',')
+        .map(Number)
+        .filter((id) => {
+          const di = m.dIdx.get(id);
+          return di !== undefined && m.dGroup[di] !== gi;
+        });
+      if (!ids.length) return;
+      expand('g' + m.gId[gi]);
+      await moveDevices(ids, m.gId[gi], `„${m.gName[gi]}“`);
+    } else if (grpRaw) {
+      const path = m.groupPath(gi).map((g) => m.gId[g]);
+      const ids = grpRaw
+        .split(',')
+        .map(Number)
+        .filter((id) => {
+          const src = m.gIdx.get(id);
+          return src !== undefined && !path.includes(id) && m.gParent[src] !== gi;
+        });
+      endDrag();
+      if (ids.length) moving = { ids, target: gi };
+    }
+  }
+  async function confirmMove() {
+    if (!moving) return;
+    const { ids, target } = moving;
+    movingBusy = true;
+    expand('g' + model.gId[target]);
+    await moveGroups(ids, model.gId[target], `„${model.gName[target]}“`);
+    movingBusy = false;
+    moving = null;
+  }
+  /** Inhalt der zu verschiebenden Gruppen (für die Bestätigung) */
+  const movingInfo = $derived.by(() => {
+    if (!moving) return null;
+    const m = model;
+    let devices = 0,
+      sensors = 0;
+    const names: string[] = [];
+    for (const id of moving.ids) {
+      const gi = m.gIdx.get(id);
+      if (gi === undefined) continue;
+      names.push(m.gName[gi]);
+      sensors += m.sensorsOfGroup(gi).length;
+      const walk = (g: number) => {
+        devices += m.gDevices[g].length;
+        m.gChildren[g].forEach(walk);
+      };
+      walk(gi);
+    }
+    return { names, devices, sensors, target: m.gName[moving.target] };
+  });
+
+  function expand(key: string) {
+    if (expanded.has(key)) return;
+    expanded = new Set([...expanded, key]);
+    save();
   }
 
   const KEY = 'ausfallnix.tree.expanded';
@@ -228,8 +326,12 @@
       {@const r = rows[n]}
       {#if r.k === 0}
         {@const key = 'g' + M().gId[r.i]}
-        <a class="row" class:sel={selKey === key} href={link('group/' + M().gId[r.i])} style:padding-left="{6 + r.depth * 14}px"
-          oncontextmenu={(e) => openMenu(e, r)}>
+        {@const movable = can('write') && r.i !== M().root}
+        <a class="row" class:sel={selKey === key} class:drop={dropGroup === r.i} class:grab={movable} href={link('group/' + M().gId[r.i])} style:padding-left="{6 + r.depth * 14}px"
+          draggable={movable} ondragstart={(e) => dragGroup(e, r.i)} ondragend={dragEnd}
+          ondragover={(e) => overGroup(e, r.i)} ondragleave={() => leaveGroup(r.i)} ondrop={(e) => dropOnGroup(e, r.i)}
+          oncontextmenu={(e) => openMenu(e, r)}
+          title={movable ? 'Auf eine andere Gruppe ziehen, um die Gruppe zu verschieben' : undefined}>
           {#if r.i !== M().root}
             <button class="caret ghost" class:open={expanded.has(key)} aria-label="aufklappen"
               onclick={(e) => { e.preventDefault(); e.stopPropagation(); toggle(key); }}>{@render chevron()}</button>
@@ -241,9 +343,11 @@
         </a>
       {:else if r.k === 1}
         {@const key = 'd' + M().dId[r.i]}
-        <a class="row" class:sel={selKey === key} class:drop={dropDev === r.i} href={link('device/' + M().dId[r.i])} style:padding-left="{6 + r.depth * 14}px"
+        <a class="row" class:sel={selKey === key} class:drop={dropDev === r.i} class:grab={can('write')} href={link('device/' + M().dId[r.i])} style:padding-left="{6 + r.depth * 14}px"
+          draggable={can('write')} ondragstart={(e) => dragDevice(e, r.i)} ondragend={dragEnd}
           ondragover={(e) => over(e, r.i)} ondragleave={() => leave(r.i)} ondrop={(e) => drop(e, r.i)}
-          oncontextmenu={(e) => openMenu(e, r)}>
+          oncontextmenu={(e) => openMenu(e, r)}
+          title={can('write') ? 'Auf eine andere Gruppe ziehen, um das Gerät zu verschieben' : undefined}>
           <button class="caret ghost" class:open={expanded.has(key)} aria-label="aufklappen"
             onclick={(e) => { e.preventDefault(); e.stopPropagation(); toggle(key); }}>{@render chevron()}</button>
           <StatusDot s={worst(M().dCounts, r.i * NUM_STATUS)} />
@@ -255,7 +359,7 @@
         {@const key = 's' + M().sId[r.i]}
         {@const dev = M().sDev[r.i]}
         <a class="row sensor" class:sel={selKey === key} class:drop={dropDev === dev} href={link('sensor/' + M().sId[r.i])} style:padding-left="{6 + r.depth * 14}px"
-          draggable={can('write')} ondragstart={(e) => dragSensor(e, r.i)} ondragend={() => (dropDev = -1)}
+          draggable={can('write')} ondragstart={(e) => dragSensor(e, r.i)} ondragend={dragEnd}
           ondragover={(e) => over(e, dev)} ondragleave={() => leave(dev)} ondrop={(e) => drop(e, dev)}
           oncontextmenu={(e) => openMenu(e, r)}
           title={can('write') ? 'Auf ein anderes Gerät ziehen, um den Sensor zu verschieben' : undefined}>
@@ -279,6 +383,20 @@
 {/if}
 {#if editor}
   <ObjectEditor kind={editor.kind} id={editor.id} parent={editor.parent} onclose={() => (editor = null)} />
+{/if}
+{#if moving && movingInfo}
+  <Modal title="Gruppe verschieben" onclose={() => (moving = null)}>
+    <p>
+      {movingInfo.names.length === 1 ? `Gruppe „${movingInfo.names[0]}“` : `${movingInfo.names.length} Gruppen`}
+      mit {movingInfo.devices} {movingInfo.devices === 1 ? 'Gerät' : 'Geräten'} und {movingInfo.sensors}
+      {movingInfo.sensors === 1 ? 'Sensor' : 'Sensoren'} nach „{movingInfo.target}“ verschieben?
+    </p>
+    <p class="muted">Geerbte Einstellungen und Abhängigkeiten kommen danach von der neuen übergeordneten Gruppe.</p>
+    {#snippet footer()}
+      <button onclick={() => (moving = null)}>Abbrechen</button>
+      <button class="primary" disabled={movingBusy} onclick={confirmMove}>Verschieben</button>
+    {/snippet}
+  </Modal>
 {/if}
 {#if del}
   {@const d = del}
@@ -318,7 +436,8 @@
     background: var(--accent-soft);
     box-shadow: inset 0 0 0 2px var(--accent);
   }
-  .row.sensor[draggable='true'] {
+  .row.sensor[draggable='true'],
+  .row.grab {
     cursor: grab;
   }
   .name {

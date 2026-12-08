@@ -5,7 +5,7 @@
   import { link } from '../lib/router.svelte';
   import { NUM_STATUS, S_PAUSED, worst } from '../lib/status';
   import { num } from '../lib/format';
-  import { resume } from '../lib/actions';
+  import { DEVICE_DRAG, endDrag, GROUP_DRAG, resume, startDrag } from '../lib/actions';
   import Breadcrumb from '../components/Breadcrumb.svelte';
   import Counts from '../components/Counts.svelte';
   import StatusDot from '../components/StatusDot.svelte';
@@ -108,7 +108,9 @@
               {@const it = items[n]}
               {#if it.k === 0}
                 {@const off = it.i * NUM_STATUS}
-                <a class="drow" href={link('group/' + M().gId[it.i])}>
+                <a class="drow" href={link('group/' + M().gId[it.i])} draggable={can('write')}
+                  ondragstart={(e) => startDrag(e, GROUP_DRAG, [M().gId[it.i]], M().gName[it.i])} ondragend={endDrag}
+                  title={can('write') ? 'In den Objektbaum auf eine Gruppe ziehen, um zu verschieben' : undefined}>
                   <StatusDot s={worst(M().gCounts, off)} />
                   <b class="ellipsis gname"><Icon name="folder" size={15} />{M().gName[it.i]}</b>
                   <span class="muted">Gruppe</span>
@@ -118,7 +120,9 @@
                 </a>
               {:else}
                 {@const off = it.i * NUM_STATUS}
-                <a class="drow" href={link('device/' + M().dId[it.i])}>
+                <a class="drow" href={link('device/' + M().dId[it.i])} draggable={can('write')}
+                  ondragstart={(e) => startDrag(e, DEVICE_DRAG, [M().dId[it.i]], M().dName[it.i])} ondragend={endDrag}
+                  title={can('write') ? 'In den Objektbaum auf eine Gruppe ziehen, um zu verschieben' : undefined}>
                   <StatusDot s={worst(M().dCounts, off)} />
                   <span class="ellipsis gname" class:muted={M().dPaused[it.i]}><Icon name="server" size={15} />{M().dName[it.i]}</span>
                   <span class="ellipsis muted mono">{M().dHost[it.i]}</span>

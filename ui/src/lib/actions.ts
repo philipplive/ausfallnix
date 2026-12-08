@@ -43,8 +43,39 @@ export const remove = (kind: Kind, ids: number[]) =>
 /** MIME-Typ für Drag & Drop von Sensoren (Wert: kommagetrennte Sensor-IDs) */
 export const SENSOR_DRAG = 'application/x-ausfallnix-sensors';
 
+/** MIME-Typen für Drag & Drop von Geräten bzw. Gruppen (Wert: kommagetrennte IDs) */
+export const DEVICE_DRAG = 'application/x-ausfallnix-devices';
+export const GROUP_DRAG = 'application/x-ausfallnix-groups';
+
+/** Gerade gezogene Gruppen-IDs: getData() ist während dragover nicht lesbar, für die Zielprüfung aber nötig */
+export const dragging = { groups: [] as number[] };
+
+/** Ziehen beginnen (Sensoren, Geräte oder Gruppen) */
+export function startDrag(e: DragEvent, type: string, ids: number[], text: string) {
+  if (!e.dataTransfer) return;
+  e.dataTransfer.setData(type, ids.join(','));
+  e.dataTransfer.setData('text/plain', text);
+  e.dataTransfer.effectAllowed = 'move';
+  dragging.groups = type === GROUP_DRAG ? ids : [];
+}
+export function endDrag() {
+  dragging.groups = [];
+}
+
 /** Sensoren auf ein anderes Gerät verschieben */
 export async function moveSensors(ids: number[], deviceId: number, label: string) {
   await bulk(ids, (id) => api.patch(`/sensors/${id}`, { device_id: deviceId }), `Verschoben nach ${label}`);
+  refreshSoon();
+}
+
+/** Geräte in eine andere Gruppe verschieben */
+export async function moveDevices(ids: number[], groupId: number, label: string) {
+  await bulk(ids, (id) => api.patch(`/devices/${id}`, { group_id: groupId }), `Verschoben nach ${label}`);
+  refreshSoon();
+}
+
+/** Gruppen (samt Inhalt) unter eine andere Gruppe verschieben */
+export async function moveGroups(ids: number[], parentId: number, label: string) {
+  await bulk(ids, (id) => api.patch(`/groups/${id}`, { parent_id: parentId }), `Verschoben nach ${label}`);
   refreshSoon();
 }
