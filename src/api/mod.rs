@@ -3,6 +3,7 @@ pub mod auth;
 mod data;
 mod objects;
 mod snmp;
+mod system;
 mod ui;
 
 use std::sync::Arc;
@@ -29,6 +30,7 @@ use auth::{Role, UiAuth};
 pub struct AppState {
     pub pool: PgPool,
     pub engine: Arc<Engine>,
+    pub sysmon: Arc<crate::sysmon::SysMon>,
     pub ui: UiOptions,
     pub auth_cache: Arc<auth::AuthCache>,
 }
@@ -220,6 +222,7 @@ fn api_routes() -> Router<AppState> {
         .route("/sensors/{id}/uptime", get(data::uptime))
         .route("/status", get(data::status_summary))
         .route("/scheduler", get(scheduler))
+        .route("/health", get(system::health))
         .route("/maintenance", get(list_maintenance).post(create_maintenance))
         .route("/maintenance/{id}", delete(delete_maintenance))
         .route("/notification-targets", get(list_targets).post(create_target))

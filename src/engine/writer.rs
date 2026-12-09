@@ -12,6 +12,7 @@
 //! beim geordneten Herunterfahren wird alles geschrieben.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -32,6 +33,35 @@ const STATE_LAZY_EVERY: Duration = Duration::from_secs(300);
 const MAX_BUFFERED_MEASUREMENTS: usize = 2_000_000;
 const MAX_BUFFERED_RESULTS: usize = 300_000;
 const MAX_BUFFERED_CHANGES: usize = 200_000;
+/// Grösse des Kanals zwischen Engine und Writer
+pub const QUEUE_CAPACITY: usize = 100_000;
+/// Obergrenze des Puffers insgesamt (für die Anzeige des Füllstands)
+pub const MAX_BUFFERED: usize = MAX_BUFFERED_MEASUREMENTS + MAX_BUFFERED_RESULTS + MAX_BUFFERED_CHANGES;
+
+/// Kennzahlen seit dem Start (Seite «Health»)
+pub struct Stats {
+    /// Zeilen im Puffer, die noch nicht geschrieben sind
+    pub buffered: AtomicU64,
+    /// Fehlgeschlagene Schreibversuche (die Daten bleiben im Puffer und werden wiederholt)
+    pub failed_flushes: AtomicU64,
+    /// Verworfene Zeilen: Puffer voll während eines DB-Ausfalls oder endgültiger Fehler
+    pub dropped_rows: AtomicU64,
+    /// Unix-Millisekunden des letzten erfolgreichen bzw. fehlgeschlagenen Schreibversuchs (0 = noch keiner)
+    pub last_ok: AtomicI64,
+    pub last_fail: AtomicI64,
+}
+
+pub static STATS: Stats = Stats {
+    buffered: AtomicU64::new(0),
+    failed_flushes: AtomicU64::new(0),
+    dropped_rows: AtomicU64::new(0),
+    last_ok: AtomicI64::new(0),
+    last_fail: AtomicI64::new(0),
+};
+
+fn note_dropped(rows: usize) {
+    STATS.dropped_rows.fetch_add(rows as u64, Ordering::Relaxed);
+}
 
 #[derive(Debug, Clone)]
 pub struct StateRow {
@@ -195,13 +225,14 @@ impl Batch {
             tracing::error!(rows = c, "write buffer full: dropping oldest state changes");
         }
         if dropped > 0 {
+            note_dropped(dropped);
             tracing::warn!(rows = dropped, "write buffer full while the database is unavailable: dropping oldest rows");
         }
     }
 }
 
 pub fn spawn(pool: PgPool) -> (mpsc::Sender<WriteOp>, tokio::task::JoinHandle<()>) {
-    let (tx, rx) = mpsc::channel(100_000);
+    let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
     let handle = tokio::spawn(run(pool, rx));
     (tx, handle)
 }
@@ -278,6 +309,7 @@ async fn run(pool: PgPool, mut rx: mpsc::Receiver<WriteOp>) {
                 }
             }
         }
+        STATS.buffered.store(batch.len() as u64, Ordering::Relaxed);
     }
 }
 
@@ -315,6 +347,7 @@ fn outcome(r: Result<sqlx::postgres::PgQueryResult, sqlx::Error>, what: &str, ro
         }
         Err(e) => {
             tracing::error!(error = %e, rows, "writing {what} failed permanently, rows dropped");
+            note_dropped(rows);
             Part::Done
         }
     }
@@ -326,6 +359,18 @@ async fn flush(pool: &PgPool, b: &mut Batch) -> bool {
     if b.len() == 0 {
         return true;
     }
+    let ok = flush_inner(pool, b).await;
+    let now = Utc::now().timestamp_millis();
+    if ok {
+        STATS.last_ok.store(now, Ordering::Relaxed);
+    } else {
+        STATS.failed_flushes.fetch_add(1, Ordering::Relaxed);
+        STATS.last_fail.store(now, Ordering::Relaxed);
+    }
+    ok
+}
+
+async fn flush_inner(pool: &PgPool, b: &mut Batch) -> bool {
     // Statuswechsel zuerst: sie sind am wichtigsten (Uptime, Verlauf) und klein
     if !b.c.time.is_empty() {
         match flush_changes(pool, &b.c).await {
@@ -409,7 +454,10 @@ async fn flush_changes(pool: &PgPool, c: &Changes) -> Part {
                 match r {
                     Ok(_) => {}
                     Err(e) if is_transient(&e) => return Part::Retry,
-                    Err(e) => tracing::error!(error = %e, sensor = c.sensor[i], "state change dropped"),
+                    Err(e) => {
+                        tracing::error!(error = %e, sensor = c.sensor[i], "state change dropped");
+                        note_dropped(1);
+                    }
                 }
             }
             Part::Done

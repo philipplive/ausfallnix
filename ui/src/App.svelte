@@ -15,6 +15,7 @@
   import SensorView from './views/SensorView.svelte';
   import SensorsView from './views/SensorsView.svelte';
   import SchedulerView from './views/SchedulerView.svelte';
+  import HealthView from './views/HealthView.svelte';
   import KeysView from './views/KeysView.svelte';
   import AuditView from './views/AuditView.svelte';
   import NotificationsView from './views/NotificationsView.svelte';
@@ -88,6 +89,7 @@
     { r: 'dashboard', href: '', label: 'Übersicht', icon: 'home' },
     { r: 'sensors', href: 'sensors', label: 'Alle Sensoren', icon: 'list' },
     { r: 'scheduler', href: 'scheduler', label: 'Prüfungen', icon: 'activity' },
+    { r: 'health', href: 'health', label: 'Health', icon: 'cpu' },
     ...(can('admin')
       ? [
           { r: 'notifications', href: 'notifications', label: 'Benachrichtigungen', icon: 'bell' },
@@ -218,6 +220,8 @@
         <SensorsView params={route.r.params} />
       {:else if route.r.name === 'scheduler'}
         <SchedulerView />
+      {:else if route.r.name === 'health'}
+        <HealthView />
       {:else if route.r.name === 'notifications'}
         {#if can('admin')}<NotificationsView />{:else}<div class="empty">Nur mit einem Admin-Key verfügbar</div>{/if}
       {:else if route.r.name === 'keys'}

@@ -23,6 +23,7 @@ use crate::models::Status;
 use crate::sensors::{ChannelSpec, Limits, Outcome, Probe, heartbeat};
 use topology::{ChannelDef, SensorDef, Topology};
 use writer::{StateRow, WriteOp};
+pub use writer::{MAX_BUFFERED as WRITER_MAX_BUFFERED, STATS as WRITER_STATS};
 
 const DEPENDENCY_PAUSE: &str = "Pausiert wegen Abhängigkeit: ";
 /// Früherer Text; kann nach einem Update noch im gespeicherten Status stehen
@@ -346,6 +347,16 @@ impl Engine {
         .await;
         self.write(WriteOp::State(row)).await;
         Ok(())
+    }
+
+    /// Einträge im Kanal zum Writer (noch nicht übernommen) und dessen Grösse
+    pub fn writer_queue(&self) -> (usize, usize) {
+        let max = self.writer.max_capacity();
+        (max - self.writer.capacity(), max)
+    }
+
+    pub fn max_concurrent(&self) -> usize {
+        self.max_concurrent
     }
 
     async fn write(&self, op: WriteOp) {
