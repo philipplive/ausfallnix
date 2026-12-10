@@ -72,6 +72,16 @@
       status: Level;
       message: string;
     };
+    network: {
+      sampled_at: string;
+      rx_bits_per_sec: number;
+      tx_bits_per_sec: number;
+      rx_packets_per_sec: number;
+      tx_packets_per_sec: number;
+      rx_errors: number;
+      tx_errors: number;
+      interfaces: string[];
+    } | null;
     database: { name: string; size_bytes: number };
     writer: {
       buffered: number;
@@ -160,6 +170,7 @@
     {@const c = data.cpu}
     {@const p = data.process}
     {@const w = data.writer}
+    {@const n = data.network}
     <div class="grid">
       <section class="panel">
         <div class="panel-head"><h2><Icon name="cpu" size={16} />CPU</h2></div>
@@ -196,6 +207,31 @@
             <dt>Bedarf bei {num(p.max_concurrent)} parallelen Prüfungen</dt><dd class="num">bis ca. {num(p.open_files_needed)}</dd>
           </dl>
           {#if p.status !== 'up'}<span class:bad={p.status === 'down'} class:muted={p.status === 'unknown'}>{p.message}</span>{/if}
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2><Icon name="network" size={16} />Netzwerk</h2></div>
+        <div class="panel-body stack">
+          {#if !n}
+            <div class="empty">Keine Messung vorhanden</div>
+          {:else}
+            <div class="rates">
+              <span class="faint">Empfangen</span><span class="big num">{fmtValue(n.rx_bits_per_sec, 'bit/s')}</span>
+              <span class="faint">Gesendet</span><span class="big num">{fmtValue(n.tx_bits_per_sec, 'bit/s')}</span>
+            </div>
+            <dl>
+              <dt>Pakete/s empfangen / gesendet</dt>
+              <dd class="num">{num(Math.round(n.rx_packets_per_sec))} / {num(Math.round(n.tx_packets_per_sec))}</dd>
+              <dt>Fehler empfangen / gesendet</dt>
+              <dd class="num" class:bad={n.rx_errors + n.tx_errors > 0}>{num(n.rx_errors)} / {num(n.tx_errors)}</dd>
+              <dt>Interfaces</dt><dd class="mono">{n.interfaces.join(', ') || '–'}</dd>
+            </dl>
+            <span class="faint small">
+              Alle Interfaces mit Verkehr ausser Loopback. Im Docker-Container ist es der Verkehr des Containers: Prüfungen, Webhooks, GUI/API und die
+              Verbindung zur Datenbank.
+            </span>
+          {/if}
         </div>
       </section>
 
@@ -385,6 +421,15 @@
     align-items: baseline;
     gap: 12px;
     flex-wrap: wrap;
+  }
+  .rates {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: baseline;
+    gap: 10px 16px;
+  }
+  .rates .big {
+    font-size: 24px;
   }
   .big {
     font-size: 32px;

@@ -354,7 +354,7 @@
               <h2>{c.ch.name}</h2>
               <span class="muted num">{fmtValue(c.last, c.ch.unit)}</span>
               {#if chan && can('write')}
-                <button class="small ghost" onclick={() => openLimits(chan)}>
+                <button class="small" onclick={() => openLimits(chan)}>
                   Limits{chan.limits_enabled ? ' ✓' : ''}
                 </button>
               {/if}
@@ -438,7 +438,7 @@
                   </div>
                 </div>
                 {#if can('write')}
-                  <button class="small ghost" onclick={() => openLimits(c)}>Limits{c.limits_enabled ? ' ✓' : ''}</button>
+                  <button class="small" onclick={() => openLimits(c)}>Limits{c.limits_enabled ? ' ✓' : ''}</button>
                 {/if}
               </div>
             {:else}

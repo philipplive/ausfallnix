@@ -53,6 +53,7 @@ pub async fn health(State(st): State<AppState>, Extension(c): Extension<Caller>)
     Ok(Json(json!({
         "cpu": cpu,
         "process": process,
+        "network": st.sysmon.network(),
         "database": { "name": name, "size_bytes": size },
         "writer": writer(&st),
         "webhooks": webhooks,
