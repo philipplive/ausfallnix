@@ -1,6 +1,6 @@
 <script lang="ts">
   import { can } from '../lib/auth.svelte';
-  import { sensorIcon } from '../lib/catalog.svelte';
+  import { sensorIcon, typeLabel } from '../lib/catalog.svelte';
   import Icon from '../components/Icon.svelte';
   import { live, model, M } from '../lib/store.svelte';
   import { api } from '../lib/api';
@@ -300,7 +300,7 @@
         <span class="hic"><Icon name={sensorIcon(M().sType[si])} size={20} /></span>
         <h1>{M().sName[si]}</h1>
         <StatusPill s={M().sStatus[si]} />
-        <span class="muted">{M().sType[si]}</span>
+        <span class="muted" title={M().sType[si]}>{typeLabel(M().sType[si])}</span>
         <span style:flex="1"></span>
         {#if can('write')}
         <button onclick={() => (editing = true)}><Icon name="edit" size={15} />Bearbeiten</button>
