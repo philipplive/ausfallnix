@@ -45,6 +45,7 @@ Gruppen, Geräte und Sensoren sind Baumartig organisiert, Einstellungen vererben
 | `snmp_traffic`, `snmp_cpu`, `snmp_storage`, `snmp_uptime` | Interface-Traffic und -Auslastung, CPU, Speicher/Disks, Uptime |
 | `snmp_custom` | beliebige OIDs, absolut oder als Rate |
 | `heartbeat` | Push: Sekunden seit dem letzten Signal eines Jobs; down, wenn es ausbleibt oder der Job einen Fehler meldet |
+| `system` | Ausfallnix selbst: freier Platz auf der Festplatte, CPU-Last (Mittel über das Intervall), Grösse der Datenbank |
 
 ### Heartbeat (Push)
 
@@ -67,6 +68,23 @@ fi
 - Vor dem ersten Heartbeat wartet der Sensor `max_age_seconds` ab, bevor er auf *Down* geht.
 - Geprüft wird im Intervall des Sensors; *Wiederholungen* gelten wie bei anderen Sensoren (für sofortiges *Down*
   auf `0` setzen).
+
+### Ausfallnix-System
+
+Überwacht den Server, auf dem Ausfallnix läuft. Den Sensor auf einem beliebigen Gerät anlegen (z.B. «Ausfallnix»),
+der Host des Geräts wird nicht verwendet.
+
+| Kanal | Misst |
+|---|---|
+| `disk_free_percent`, `disk_free_bytes` | Freier Platz auf dem Dateisystem von `path` (Standard `/`), Standard-Limits 15 % (Warnung) und 5 % (Fehler) |
+| `cpu_load` | CPU-Last des Rechners, gemittelt über das Intervall des Sensors |
+| `db_size` | Grösse der eigenen Datenbank |
+
+- Unter Docker gilt die CPU-Last für den ganzen Rechner (bzw. die VM von Docker Desktop), die Festplatte für den
+  Container. Bei docker-compose auf einem Rechner liegt das DB-Volume auf derselben Platte. Läuft die Datenbank
+  anderswo, das Volume nur lesend einbinden (z.B. `dbdata:/dbdata:ro`) und `path` auf `/dbdata` setzen.
+- Fällt Ausfallnix ganz aus, kann der Sensor das nicht melden: dafür eine zweite Instanz oder einen externen
+  Dienst das öffentliche `/health` abfragen lassen.
 
 ## Schnellstart
 

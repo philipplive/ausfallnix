@@ -12,6 +12,7 @@ chrono = { version = "0.4", features = ["serde"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 hex = "0.4"
 hickory-resolver = "0.24"
+libc = "0.2"
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rust-embed = { version = "8", features = ["mime-guess"] }

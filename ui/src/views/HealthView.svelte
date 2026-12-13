@@ -82,6 +82,13 @@
       tx_errors: number;
       interfaces: string[];
     } | null;
+    disk: {
+      path: string;
+      usage?: { total_bytes: number; free_bytes: number; used_bytes: number; free_percent: number };
+      status?: Level;
+      message?: string;
+      error?: string;
+    };
     database: { name: string; size_bytes: number };
     writer: {
       buffered: number;
@@ -171,6 +178,7 @@
     {@const p = data.process}
     {@const w = data.writer}
     {@const n = data.network}
+    {@const d = data.disk}
     <div class="grid">
       <section class="panel">
         <div class="panel-head"><h2><Icon name="cpu" size={16} />CPU</h2></div>
@@ -230,6 +238,29 @@
             <span class="faint small">
               Alle Interfaces mit Verkehr ausser Loopback. Im Docker-Container ist es der Verkehr des Containers: Prüfungen, Webhooks, GUI/API und die
               Verbindung zur Datenbank.
+            </span>
+          {/if}
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head"><h2><Icon name="disk" size={16} />Festplatte</h2>{#if d.usage && d.status}{@render badge(d.status)}{/if}</div>
+        <div class="panel-body stack">
+          {#if !d.usage || !d.status}
+            <div class="empty">{d.error ?? 'Keine Messung vorhanden'}</div>
+          {:else}
+            {@const u = d.usage}
+            <div class="big num" style:color={lvlVar(d.status)}>{pct(u.free_percent)} frei</div>
+            <span class="bar"><span style:width="{100 - u.free_percent}%" style:background={lvlVar(d.status)}></span></span>
+            <dl>
+              <dt>Frei</dt><dd class="num">{fmtValue(u.free_bytes, 'bytes')} von {fmtValue(u.total_bytes, 'bytes')}</dd>
+              <dt>Belegt</dt><dd class="num">{fmtValue(u.used_bytes, 'bytes')}</dd>
+              <dt>Dateisystem von</dt><dd class="mono">{d.path}</dd>
+            </dl>
+            {#if d.status !== 'up'}<span class:bad={d.status === 'down'}>{d.message}</span>{/if}
+            <span class="faint small">
+              Dateisystem des Ausfallnix-Prozesses, im Docker-Container das des Containers. Bei docker-compose auf einem Rechner liegt die Datenbank
+              auf derselben Platte.
             </span>
           {/if}
         </div>

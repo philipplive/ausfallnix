@@ -8,8 +8,13 @@
 //! Der Netzwerkverkehr ist ebenfalls eine Differenz (Zähler der Interfaces). Anders als die CPU
 //! ist er im Container der des Containers: Docker gibt ihm im Bridge-Netz ein eigenes Interface.
 //! Darüber laufen die Prüfungen, Webhooks, GUI/API und die Verbindung zur Datenbank.
+//!
+//! Der Sensor `system` liest dieselben Messungen (über [`global`]). Für die CPU-Last führt der
+//! Monitor zusätzlich eine fortlaufende Summe ([`SysMon::cpu_totals`]): daraus bildet der Sensor
+//! den Mittelwert über sein Intervall statt einer Stichprobe der letzten 2 Sekunden.
 
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -113,14 +118,84 @@ fn is_loopback(name: &str) -> bool {
     name.strip_prefix("lo").is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// Fortlaufende Summe der CPU-Auslastung (gesamt) über alle Messungen seit dem Start
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct CpuTotals {
+    pub sum_percent: f64,
+    pub samples: u64,
+}
+
+impl CpuTotals {
+    /// Mittelwert der Messungen seit `prev`; `None`, wenn seither keine dazugekommen ist
+    pub fn mean_since(&self, prev: &CpuTotals) -> Option<f64> {
+        let n = self.samples.checked_sub(prev.samples).filter(|&n| n > 0)?;
+        Some(((self.sum_percent - prev.sum_percent) / n as f64).clamp(0.0, 100.0))
+    }
+}
+
+/// Belegung eines Dateisystems (wie `df`)
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct DiskUsage {
+    pub total_bytes: u64,
+    /// Für normale Benutzer verfügbar (ohne die für root reservierten Blöcke)
+    pub free_bytes: u64,
+    pub used_bytes: u64,
+    /// Frei in Prozent von belegt + verfügbar, wie `df` rechnet (die Reserve für root zählt nicht mit)
+    pub free_percent: f64,
+}
+
+/// Belegung des Dateisystems, auf dem `path` liegt. Blockiert (bei Netzlaufwerken ggf. länger):
+/// aus async-Code über `spawn_blocking` aufrufen.
+#[cfg(unix)]
+pub fn disk_usage(path: &Path) -> std::io::Result<DiskUsage> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: c ist ein gültiger, nullterminierter Pfad; st wird nur nach Erfolg gelesen
+    if unsafe { libc::statvfs(c.as_ptr(), st.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: statvfs hat 0 geliefert und die Struktur damit vollständig geschrieben
+    let st = unsafe { st.assume_init() };
+    // Die Feldtypen unterscheiden sich je nach System (u32 unter macOS, u64 unter Linux)
+    #[allow(clippy::unnecessary_cast)]
+    let (frsize, blocks, bfree, bavail) = (st.f_frsize as u64, st.f_blocks as u64, st.f_bfree as u64, st.f_bavail as u64);
+    Ok(usage_from_blocks(frsize, blocks, bfree, bavail))
+}
+
+#[cfg(not(unix))]
+pub fn disk_usage(_path: &Path) -> std::io::Result<DiskUsage> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Festplattenbelegung nur unter Linux/Unix messbar"))
+}
+
+fn usage_from_blocks(frsize: u64, blocks: u64, bfree: u64, bavail: u64) -> DiskUsage {
+    let used = blocks.saturating_sub(bfree);
+    let usable = used + bavail;
+    DiskUsage {
+        total_bytes: blocks * frsize,
+        free_bytes: bavail * frsize,
+        used_bytes: used * frsize,
+        free_percent: if usable == 0 { 0.0 } else { bavail as f64 / usable as f64 * 100.0 },
+    }
+}
+
+static GLOBAL: OnceLock<Arc<SysMon>> = OnceLock::new();
+
+/// Der Monitor des Servers, sobald [`SysMon::start_global`] gelaufen ist (für Sensoren, die keinen
+/// Zugriff auf den Zustand der API haben)
+pub fn global() -> Option<&'static Arc<SysMon>> {
+    GLOBAL.get()
+}
+
 pub struct SysMon {
     last: Mutex<CpuSample>,
     net: Mutex<Option<NetSample>>,
+    totals: Mutex<CpuTotals>,
 }
 
 impl SysMon {
     pub fn start() -> Arc<Self> {
-        let me = Arc::new(Self { last: Mutex::new(CpuSample::default()), net: Mutex::new(None) });
+        let me = Arc::new(Self { last: Mutex::new(CpuSample::default()), net: Mutex::new(None), totals: Mutex::new(CpuTotals::default()) });
         let weak = Arc::downgrade(&me);
         tokio::spawn(async move {
             let mut sys = match System::new() {
@@ -156,9 +231,15 @@ impl SysMon {
                     continue;
                 }
                 let load = System::load_average().ok().map(|l| [l.one, l.five, l.fifteen]);
+                let usage = sys.global_cpu_usage().clamp(0.0, 100.0);
+                {
+                    let mut t = me.totals.lock().unwrap();
+                    t.sum_percent += f64::from(usage);
+                    t.samples += 1;
+                }
                 *me.last.lock().unwrap() = CpuSample {
                     sampled_at: Some(Utc::now()),
-                    usage_percent: Some(sys.global_cpu_usage().clamp(0.0, 100.0)),
+                    usage_percent: Some(usage),
                     cores,
                     // sysinfo liefert Prozent eines Kerns (bis cores × 100)
                     process_percent: process.map(|(p, _)| (p / cores.max(1) as f32).clamp(0.0, 100.0)),
@@ -170,6 +251,20 @@ impl SysMon {
             }
         });
         me
+    }
+
+    /// Startet den Monitor und macht ihn über [`global`] erreichbar. Nur einmal aufrufen (beim Start des Servers).
+    pub fn start_global() -> Arc<Self> {
+        let me = Self::start();
+        if GLOBAL.set(Arc::clone(&me)).is_err() {
+            tracing::warn!("system monitor started twice, the sensor keeps using the first one");
+        }
+        me
+    }
+
+    /// Summe aller CPU-Messungen seit dem Start (für Mittelwerte über ein beliebiges Intervall)
+    pub fn cpu_totals(&self) -> CpuTotals {
+        *self.totals.lock().unwrap()
     }
 
     pub fn cpu(&self) -> CpuSample {
@@ -244,6 +339,34 @@ mod tests {
         assert!(t(later, 251_000, 500, &["eth0", "eth1"]).rates_since(&prev).is_none());
     }
 
+    #[test]
+    fn mittelwert_aus_summen() {
+        use super::CpuTotals;
+        let a = CpuTotals { sum_percent: 100.0, samples: 4 };
+        let b = CpuTotals { sum_percent: 250.0, samples: 7 };
+        assert_eq!(b.mean_since(&a), Some(50.0));
+        // Keine neue Messung seither
+        assert_eq!(a.mean_since(&a), None);
+        assert_eq!(a.mean_since(&b), None);
+    }
+
+    #[test]
+    fn belegung_wie_df() {
+        // 100 Blöcke à 4 KiB, 30 frei, davon 20 für normale Benutzer verfügbar (10 Reserve für root)
+        let u = super::usage_from_blocks(4096, 100, 30, 20);
+        assert_eq!((u.total_bytes, u.free_bytes, u.used_bytes), (409_600, 81_920, 286_720));
+        assert_eq!(u.free_percent, 20.0 / 90.0 * 100.0);
+        assert_eq!(super::usage_from_blocks(4096, 0, 0, 0).free_percent, 0.0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn belegung_des_wurzelverzeichnisses() {
+        let u = super::disk_usage(std::path::Path::new("/")).unwrap();
+        assert!(u.total_bytes > 0 && u.free_bytes <= u.total_bytes);
+        assert!(super::disk_usage(std::path::Path::new("/gibt/es/nicht")).is_err());
+    }
+
     #[tokio::test]
     async fn liefert_cpu_werte() {
         let m = super::SysMon::start();
@@ -251,6 +374,7 @@ mod tests {
         let c = m.cpu();
         println!("{}", serde_json::to_string(&c).unwrap());
         assert!(c.cores > 0 && c.usage_percent.is_some() && c.process_percent.is_some());
+        assert!(m.cpu_totals().samples >= 1);
         let n = m.network().expect("Netzwerkzähler");
         println!("{}", serde_json::to_string(&n).unwrap());
         assert!(!n.interfaces.is_empty());

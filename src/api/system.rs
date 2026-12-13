@@ -1,8 +1,8 @@
 //! `GET /health` (unter `/api/v1` bzw. `/ui/api`, mit Anmeldung): Zustand des Servers für die Seite
 //! «Health». Nicht zu verwechseln mit dem öffentlichen `/health` ohne Anmeldung (nur «ok» und Version).
 //!
-//! Inhalt: CPU und Prozess, Grösse der Datenbank, Schreiben in die Datenbank, Webhooks und
-//! Datenbank-Wartung.
+//! Inhalt: CPU und Prozess, Festplatte, Grösse der Datenbank, Schreiben in die Datenbank, Webhooks
+//! und Datenbank-Wartung.
 //!
 //! Die Wartung macht TimescaleDB mit Hintergrundjobs (Kompression, Löschfristen, Aggregate).
 //! Geprüft wird zweifach: ob die Jobs laufen (Status, letzter Erfolg) und ob ihre Wirkung
@@ -48,12 +48,14 @@ pub async fn health(State(st): State<AppState>, Extension(c): Extension<Caller>)
         Ok(w) => w,
         Err(e) => json!({ "error": format!("Benachrichtigungen nicht lesbar: {e}") }),
     };
+    let disk = disk().await;
     let cpu = st.sysmon.cpu();
     let process = process(&cpu, st.engine.max_concurrent(), st.pool.options().get_max_connections() as u64);
     Ok(Json(json!({
         "cpu": cpu,
         "process": process,
         "network": st.sysmon.network(),
+        "disk": disk,
         "database": { "name": name, "size_bytes": size },
         "writer": writer(&st),
         "webhooks": webhooks,
@@ -98,6 +100,37 @@ fn process(cpu: &crate::sysmon::CpuSample, max_concurrent: usize, db_connections
         "status": status,
         "message": message,
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Festplatte: die des Ausfallnix-Prozesses (unter Docker die des Containers), mit denselben
+// Schwellen wie die Standard-Limits des Sensors `system`
+
+async fn disk() -> Value {
+    let measured = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        tokio::task::spawn_blocking(|| crate::sysmon::disk_usage(std::path::Path::new("/"))),
+    )
+    .await;
+    match measured {
+        Ok(Ok(Ok(u))) => {
+            let (status, message) = disk_level(u.free_percent);
+            json!({ "path": "/", "usage": u, "status": status, "message": message })
+        }
+        Ok(Ok(Err(e))) => json!({ "path": "/", "error": format!("Festplatte nicht messbar: {e}") }),
+        Ok(Err(e)) => json!({ "path": "/", "error": format!("Festplatte nicht messbar: {e}") }),
+        Err(_) => json!({ "path": "/", "error": "Festplatte nicht messbar: Zeitüberschreitung" }),
+    }
+}
+
+fn disk_level(free_percent: f64) -> (Level, &'static str) {
+    if free_percent < 5.0 {
+        (Level::Down, "Weniger als 5 % frei")
+    } else if free_percent < 15.0 {
+        (Level::Warning, "Weniger als 15 % frei")
+    } else {
+        (Level::Up, "OK")
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -674,6 +707,15 @@ mod tests {
         assert_eq!(process(&cpu(80, 1024), 1000, 20)["status"], "warning");
         assert_eq!(process(&cpu(950, 1024), 500, 20)["status"], "down");
         assert_eq!(process(&crate::sysmon::CpuSample::default(), 500, 20)["status"], "unknown");
+    }
+
+    #[test]
+    fn festplatte() {
+        // Dieselben Schwellen wie die Standard-Limits des Sensors `system`
+        assert!(disk_level(50.0).0 == Level::Up);
+        assert!(disk_level(15.0).0 == Level::Up);
+        assert!(disk_level(14.9).0 == Level::Warning);
+        assert!(disk_level(4.9).0 == Level::Down);
     }
 
     #[test]

@@ -34,6 +34,7 @@ export const LABELS: Record<string, string> = {
   imap: 'IMAP',
   pop3: 'POP3',
   heartbeat: 'Heartbeat (Push)',
+  system: 'Ausfallnix-System',
 };
 export const typeLabel = (t: string) => LABELS[t] ?? t;
 
@@ -67,6 +68,8 @@ export function sensorIcon(t: string): string {
       return 'clock';
     case 'heartbeat':
       return 'heart';
+    case 'system':
+      return 'gauge';
     default:
       return 'sensor';
   }

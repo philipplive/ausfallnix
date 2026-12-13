@@ -11,6 +11,7 @@ pub mod net;
 mod ping;
 pub mod snmp;
 mod ssl;
+pub mod system;
 mod tcp;
 
 use std::borrow::Cow;
@@ -103,6 +104,7 @@ pub enum Probe {
     Mssql(mssql::Mssql),
     Mail(mail::Mail),
     Heartbeat(heartbeat::Heartbeat),
+    System(system::SystemProbe),
 }
 
 impl Probe {
@@ -125,6 +127,7 @@ impl Probe {
             "imap" => Probe::Mail(mail::Mail::new(mail::Proto::Imap, parse(config)?, host, timeout)?),
             "pop3" => Probe::Mail(mail::Mail::new(mail::Proto::Pop3, parse(config)?, host, timeout)?),
             "heartbeat" => Probe::Heartbeat(heartbeat::Heartbeat::new(parse(config)?)?),
+            "system" => Probe::System(system::SystemProbe::new(parse(config)?, timeout)?),
             t if t.starts_with("snmp_") => Probe::Snmp(snmp::SnmpProbe::new(t, config, host, settings)?),
             other => return Err(format!("Unbekannter Sensortyp '{other}'")),
         })
@@ -142,6 +145,7 @@ impl Probe {
             Probe::Mssql(p) => p.run().await,
             Probe::Mail(p) => p.run().await,
             Probe::Heartbeat(p) => p.run().await,
+            Probe::System(p) => p.run().await,
         }
     }
 }
@@ -161,6 +165,7 @@ pub fn declared_channels(sensor_type: &str) -> &'static [ChannelSpec] {
         "mssql" => mssql::CHANNELS,
         "smtp" | "imap" | "pop3" => mail::CHANNELS,
         "heartbeat" => heartbeat::CHANNELS,
+        "system" => system::CHANNELS,
         "snmp_traffic" => snmp::TRAFFIC_CHANNELS,
         "snmp_cpu" => snmp::CPU_CHANNELS,
         "snmp_storage" => snmp::STORAGE_CHANNELS,
@@ -171,7 +176,7 @@ pub fn declared_channels(sensor_type: &str) -> &'static [ChannelSpec] {
 
 /// Alle Sensortypen mit festen Kanälen (für das Anlegen in einem Rutsch)
 pub const TYPES_WITH_DECLARED_CHANNELS: &[&str] = &[
-    "ping", "http", "tcp", "dns", "ssl_cert", "mysql", "mssql", "smtp", "imap", "pop3", "heartbeat",
+    "ping", "http", "tcp", "dns", "ssl_cert", "mysql", "mssql", "smtp", "imap", "pop3", "heartbeat", "system",
     "snmp_traffic", "snmp_cpu", "snmp_storage", "snmp_uptime",
 ];
 
@@ -316,6 +321,11 @@ pub fn catalog() -> Value {
                 "max_age_seconds": "Pflicht: down, wenn so viele Sekunden kein Heartbeat kam (z.B. 3900 für einen stündlichen Job)",
                 "token": "leer lassen = wird erzeugt; 16-64 Zeichen aus A-Z, a-z, 0-9, - und _"
             }
+        },
+        {
+            "type": "system",
+            "description": "Ausfallnix selbst: freier Platz auf der Festplatte (Limits 15/5 %), CPU-Last des Rechners (Mittel über das Intervall), Grösse der Datenbank. Kanäle: disk_free_percent (%), disk_free_bytes, cpu_load (%), db_size. Misst den Server, auf dem Ausfallnix läuft, der Host des Geräts wird nicht verwendet. Unter Docker gilt die CPU-Last für den ganzen Rechner, die Festplatte für den Container (bei docker-compose auf einem Rechner dieselbe Platte wie die der Datenbank)",
+            "config": { "path": "optional, Standard /: Pfad auf dem Dateisystem, dessen freier Platz gemessen wird (z.B. ein eingebundenes DB-Volume)" }
         },
         {
             "type": "snmp_traffic",

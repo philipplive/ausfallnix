@@ -356,7 +356,7 @@ impl Deltas {
     }
 }
 
-fn round2(v: f64) -> f64 {
+pub(super) fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
@@ -369,7 +369,7 @@ fn fmt_bps(bps: f64) -> String {
     }
 }
 
-fn fmt_bytes(b: f64) -> String {
+pub(super) fn fmt_bytes(b: f64) -> String {
     match b {
         x if x >= 1e12 => format!("{:.2} TB", x / 1e12),
         x if x >= 1e9 => format!("{:.2} GB", x / 1e9),
