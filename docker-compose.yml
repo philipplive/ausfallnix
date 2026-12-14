@@ -18,6 +18,14 @@ services:
       - dbdata:/var/lib/postgresql/data
     # Docker gibt standardmässig nur 64 MB /dev/shm, zu wenig für parallele Abfragen
     shm_size: 1g
+    # Härtung: nur das Volume ist beschreibbar. PostgreSQL braucht daneben /var/run/postgresql
+    # (Socket, Lock-Datei) und /tmp; beide liegen im Arbeitsspeicher.
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/run/postgresql
+    security_opt:
+      - no-new-privileges:true
     logging: *logging
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ausfallnix -d ausfallnix"]
