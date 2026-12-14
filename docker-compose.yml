@@ -40,6 +40,12 @@ services:
       UI_ENABLED: ${UI_ENABLED:-true}
       UI_READ_ONLY: ${UI_READ_ONLY:-false}
       UI_AUTH: ${UI_AUTH:-key}
+    # Härtung: Ausfallnix schreibt nichts auf die Platte und braucht keine Sonderrechte
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     # Unprivilegierte ICMP-Sockets für den Ping-Sensor (Benutzer läuft nicht als root)
     sysctls:
       net.ipv4.ping_group_range: "0 2147483647"

@@ -133,6 +133,11 @@ impl CpuTotals {
     }
 }
 
+/// Freier Platz in Prozent, unter dem die Festplatte als knapp (Warnung) bzw. fast voll (Fehler)
+/// gilt: Standard-Limits des Sensors `system` und Bewertung auf der Seite «Health»
+pub const DISK_FREE_WARNING_PERCENT: f64 = 15.0;
+pub const DISK_FREE_ERROR_PERCENT: f64 = 5.0;
+
 /// Belegung eines Dateisystems (wie `df`)
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct DiskUsage {

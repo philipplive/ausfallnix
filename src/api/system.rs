@@ -123,13 +123,14 @@ async fn disk() -> Value {
     }
 }
 
-fn disk_level(free_percent: f64) -> (Level, &'static str) {
-    if free_percent < 5.0 {
-        (Level::Down, "Weniger als 5 % frei")
-    } else if free_percent < 15.0 {
-        (Level::Warning, "Weniger als 15 % frei")
+fn disk_level(free_percent: f64) -> (Level, String) {
+    use crate::sysmon::{DISK_FREE_ERROR_PERCENT as ERROR, DISK_FREE_WARNING_PERCENT as WARNING};
+    if free_percent < ERROR {
+        (Level::Down, format!("Weniger als {ERROR} % frei"))
+    } else if free_percent < WARNING {
+        (Level::Warning, format!("Weniger als {WARNING} % frei"))
     } else {
-        (Level::Up, "OK")
+        (Level::Up, "OK".into())
     }
 }
 
@@ -716,6 +717,7 @@ mod tests {
         assert!(disk_level(15.0).0 == Level::Up);
         assert!(disk_level(14.9).0 == Level::Warning);
         assert!(disk_level(4.9).0 == Level::Down);
+        assert_eq!(disk_level(10.0).1, "Weniger als 15 % frei");
     }
 
     #[test]

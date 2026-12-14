@@ -192,7 +192,35 @@ pub fn router(state: AppState) -> Router {
     }
 
     // CatchPanicLayer: ein Panic in einem Handler ergibt 500 statt einer abgebrochenen Verbindung
-    app.layer(tower_http::catch_panic::CatchPanicLayer::new()).layer(TraceLayer::new_for_http()).with_state(state)
+    app.layer(tower_http::catch_panic::CatchPanicLayer::new())
+        .layer(middleware::from_fn(security_headers))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}
+
+/// Die Oberfläche lädt Skripte, Stile, Bilder und Daten nur vom eigenen Server. Inline-Stile
+/// braucht Svelte für berechnete Werte (`style:width` usw.), Inline-Skripte gibt es keine.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+     object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+/// Sicherheits-Header für alle Antworten (Oberfläche und API): kein Einbetten in fremde Seiten
+/// (Clickjacking), kein Erraten des Inhaltstyps, keine Weitergabe der URL an andere Seiten (sie
+/// kann ein Heartbeat-Token enthalten), und eine Content-Security-Policy als zweite Linie gegen
+/// eingeschleuste Skripte.
+async fn security_headers(req: axum::extract::Request, next: middleware::Next) -> axum::response::Response {
+    use axum::http::{HeaderName, HeaderValue, header};
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    for (name, value) in [
+        (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
+        (header::X_FRAME_OPTIONS, "DENY"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+        (HeaderName::from_static("cross-origin-opener-policy"), "same-origin"),
+    ] {
+        h.entry(name).or_insert(HeaderValue::from_static(value));
+    }
+    res
 }
 
 /// Alle REST-Routen (ohne Auth); werden unter `/api/v1` (API-Key) und `/ui/api` (Session) eingehängt.
