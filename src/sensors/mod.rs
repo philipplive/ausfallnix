@@ -205,6 +205,21 @@ pub fn ms(d: Duration) -> f64 {
     (d.as_secs_f64() * 1000.0 * 100.0).round() / 100.0
 }
 
+/// Rundet auf zwei Nachkommastellen (für Kanalwerte)
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
+}
+
+/// Bytes für Statusmeldungen (dezimal: MB, GB, TB)
+fn fmt_bytes(b: f64) -> String {
+    match b {
+        x if x >= 1e12 => format!("{:.2} TB", x / 1e12),
+        x if x >= 1e9 => format!("{:.2} GB", x / 1e9),
+        x if x >= 1e6 => format!("{:.1} MB", x / 1e6),
+        x => format!("{x:.0} B"),
+    }
+}
+
 /// Beschreibung der verfügbaren Sensortypen für `GET /api/v1/sensor-types`.
 pub fn catalog() -> Value {
     json!([

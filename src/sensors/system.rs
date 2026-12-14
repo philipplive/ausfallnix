@@ -19,8 +19,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use sqlx::PgPool;
 
-use super::snmp::{fmt_bytes, round2};
-use super::{ChannelSpec, ChannelValue, Limits, Outcome};
+use super::{ChannelSpec, ChannelValue, Limits, Outcome, fmt_bytes, round2};
 use crate::sysmon::{self, CpuTotals, DiskUsage};
 
 const DISK_FREE_PCT: ChannelSpec = ChannelSpec::with_limits("disk_free_percent", "Festplatte: freier Anteil", Some("%"), true, Limits {
