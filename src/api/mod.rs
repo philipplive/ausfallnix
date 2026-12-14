@@ -33,6 +33,7 @@ pub struct AppState {
     pub sysmon: Arc<crate::sysmon::SysMon>,
     pub ui: UiOptions,
     pub auth_cache: Arc<auth::AuthCache>,
+    pub health_cache: Arc<system::HealthCache>,
 }
 
 /// Wer den Request ausführt: ein API-Key (auch per UI-Login) oder die UI ohne Login (`key_id = None`).

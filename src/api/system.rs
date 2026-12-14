@@ -9,9 +9,16 @@
 //! eingetreten ist (Chunks komprimiert bzw. gelöscht, Aggregate aktuell). Hängen die
 //! Hintergrundprozesse, bleibt der Job-Status auf «Success» stehen; nur das Alter des letzten
 //! Erfolgs und die Wirkung zeigen das.
+//!
+//! Die Seite fragt alle 2 Sekunden ab, pro offenem Browser-Tab. Die Werte aus dem Speicher (CPU,
+//! Prozess, Netzwerk, Schreiben) sind jedes Mal frisch. Was die Datenbank abfragt (Grösse,
+//! Webhooks, Wartung), ändert sich nur im Minutentakt und wird deshalb höchstens alle
+//! [`SLOW_TTL`] neu gelesen ([`HealthCache`]); `sampled_at` nennt den Stand.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use axum::{Extension, Json, extract::State};
 use chrono::{DateTime, Utc};
@@ -35,16 +42,64 @@ enum Level {
     Down,
 }
 
+/// So lange gelten die Ergebnisse der Datenbankabfragen der Seite «Health»
+pub const SLOW_TTL: Duration = Duration::from_secs(30);
+
+/// Zwischenspeicher für die Teile der Seite «Health», die die Datenbank abfragen. Alle Betrachter
+/// teilen ihn sich: die Last hängt nicht davon ab, wie viele Tabs offen sind.
+#[derive(Default)]
+pub struct HealthCache {
+    database: Slot,
+    maintenance: Slot,
+    /// Webhooks mit Details (Namen, Fehlermeldungen) und ohne: getrennt, damit kein Leser die
+    /// Fassung für Admins aus dem Zwischenspeicher bekommt
+    webhooks_admin: Slot,
+    webhooks_read: Slot,
+}
+
+#[derive(Default)]
+struct Slot(tokio::sync::Mutex<Option<(Instant, Value)>>);
+
+impl Slot {
+    /// Der gespeicherte Wert, solange er jünger als `ttl` ist, sonst das Ergebnis von `load` (mit
+    /// `sampled_at`). Fehler werden nicht gespeichert: der nächste Aufruf versucht es wieder.
+    /// Gleichzeitige Aufrufe warten auf denselben Ladevorgang, statt selbst abzufragen.
+    async fn get<F, Fut>(&self, ttl: Duration, load: F) -> Result<Value, sqlx::Error>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Value, sqlx::Error>>,
+    {
+        let mut slot = self.0.lock().await;
+        if let Some((_, v)) = slot.as_ref().filter(|(at, _)| at.elapsed() < ttl) {
+            return Ok(v.clone());
+        }
+        let mut v = load().await?;
+        if let Some(o) = v.as_object_mut() {
+            o.insert("sampled_at".into(), json!(Utc::now()));
+        }
+        *slot = Some((Instant::now(), v.clone()));
+        Ok(v)
+    }
+}
+
 pub async fn health(State(st): State<AppState>, Extension(c): Extension<Caller>) -> ApiResult<Json<Value>> {
-    let (name, size): (String, i64) = sqlx::query_as("SELECT current_database()::text, pg_database_size(current_database())")
-        .fetch_one(&st.pool)
+    let cache = &st.health_cache;
+    let database = cache
+        .database
+        .get(SLOW_TTL, || async {
+            let (name, size): (String, i64) =
+                sqlx::query_as("SELECT current_database()::text, pg_database_size(current_database())").fetch_one(&st.pool).await?;
+            Ok(json!({ "name": name, "size_bytes": size }))
+        })
         .await?;
     // Fehlen Rechte oder ist TimescaleDB anders aufgebaut, soll der Rest der Seite trotzdem gehen
-    let maintenance = match maintenance(&st.pool).await {
+    let maintenance = match cache.maintenance.get(SLOW_TTL, || maintenance(&st.pool)).await {
         Ok(m) => m,
         Err(e) => json!({ "error": format!("TimescaleDB-Informationen nicht lesbar: {e}") }),
     };
-    let webhooks = match webhooks(&st.pool, c.role >= Role::Admin).await {
+    let details = c.role >= Role::Admin;
+    let slot = if details { &cache.webhooks_admin } else { &cache.webhooks_read };
+    let webhooks = match slot.get(SLOW_TTL, || webhooks(&st.pool, details)).await {
         Ok(w) => w,
         Err(e) => json!({ "error": format!("Benachrichtigungen nicht lesbar: {e}") }),
     };
@@ -56,7 +111,7 @@ pub async fn health(State(st): State<AppState>, Extension(c): Extension<Caller>)
         "process": process,
         "network": st.sysmon.network(),
         "disk": disk,
-        "database": { "name": name, "size_bytes": size },
+        "database": database,
         "writer": writer(&st),
         "webhooks": webhooks,
         "maintenance": maintenance,
@@ -708,6 +763,24 @@ mod tests {
         assert_eq!(process(&cpu(80, 1024), 1000, 20)["status"], "warning");
         assert_eq!(process(&cpu(950, 1024), 500, 20)["status"], "down");
         assert_eq!(process(&crate::sysmon::CpuSample::default(), 500, 20)["status"], "unknown");
+    }
+
+    #[tokio::test]
+    async fn zwischenspeicher() {
+        use std::sync::atomic::AtomicU32;
+        let calls = AtomicU32::new(0);
+        let load = || async { Ok(json!({ "n": calls.fetch_add(1, Ordering::Relaxed) + 1 })) };
+        let slot = Slot::default();
+        // Innerhalb der Gültigkeit: einmal laden, danach derselbe Wert samt Zeitstempel
+        let a = slot.get(Duration::from_secs(60), load).await.unwrap();
+        let b = slot.get(Duration::from_secs(60), load).await.unwrap();
+        assert_eq!((a["n"].as_u64(), calls.load(Ordering::Relaxed)), (Some(1), 1));
+        assert!(a["sampled_at"].is_string() && a == b);
+        // Abgelaufen: neu laden
+        assert_eq!(slot.get(Duration::ZERO, load).await.unwrap()["n"], 2);
+        // Fehler werden nicht gespeichert, der alte Wert bleibt für spätere Aufrufe
+        assert!(slot.get(Duration::ZERO, || async { Err(sqlx::Error::PoolClosed) }).await.is_err());
+        assert_eq!(slot.get(Duration::from_secs(60), load).await.unwrap()["n"], 2);
     }
 
     #[test]

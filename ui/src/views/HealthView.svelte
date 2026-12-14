@@ -139,8 +139,16 @@
     }
   }
   load();
-  const timer = setInterval(load, 2000);
-  onDestroy(() => clearInterval(timer));
+  // Im Hintergrund-Tab nicht abfragen; beim Zurückkehren sofort aktualisieren
+  const loadIfVisible = () => {
+    if (document.visibilityState === 'visible') load();
+  };
+  const timer = setInterval(loadIfVisible, 2000);
+  document.addEventListener('visibilitychange', loadIfVisible);
+  onDestroy(() => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', loadIfVisible);
+  });
 
   const pct = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `${v.toFixed(v < 10 ? 1 : 0)} %`);
   const LEVEL_LABEL: Record<Level, string> = { up: 'OK', warning: 'Warnung', down: 'Fehler', unknown: 'Unbekannt' };
@@ -168,7 +176,7 @@
 <div class="view">
   <div class="head">
     <h1>Health</h1>
-    <span class="muted">Zustand des Servers, auf dem Ausfallnix läuft · aktualisiert alle 2 Sekunden</span>
+    <span class="muted">Zustand des Servers, auf dem Ausfallnix läuft · aktualisiert alle 2 Sekunden, Datenbank und Webhooks alle 30 Sekunden</span>
   </div>
 
   {#if error}<div class="panel empty">Fehler: {error}</div>{/if}

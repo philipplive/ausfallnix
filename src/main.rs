@@ -45,7 +45,7 @@ async fn main() -> anyhow::Result<()> {
     let engine = engine::Engine::start(pool.clone(), cfg.max_concurrent_checks).await?;
 
     let ui = api::UiOptions { enabled: cfg.ui_enabled, read_only: cfg.ui_read_only, auth: cfg.ui_auth };
-    let app = api::router(api::AppState { pool, engine: Arc::clone(&engine), sysmon, ui, auth_cache: Default::default() });
+    let app = api::router(api::AppState { pool, engine: Arc::clone(&engine), sysmon, ui, auth_cache: Default::default(), health_cache: Default::default() });
     match (cfg.ui_enabled, cfg.ui_auth) {
         (false, _) => {}
         (true, api::auth::UiAuth::Key) => tracing::info!(read_only = cfg.ui_read_only, "web UI enabled at / (login with API key)"),
