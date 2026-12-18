@@ -66,7 +66,8 @@ fn shared_client(verify_tls: bool, follow_redirects: bool) -> Result<reqwest::Cl
                 // Kein Connection-Reuse: jede Messung enthält den Verbindungsaufbau
                 .pool_max_idle_per_host(0)
                 .dns_resolver(super::net::reqwest_resolver())
-                .user_agent(concat!("ausfallnix/", env!("CARGO_PKG_VERSION")))
+                // Nicht CARGO_PKG_VERSION: massgebend ist die Datei `VERSION`
+                .user_agent(format!("ausfallnix/{}", crate::VERSION))
                 .build()
                 .map_err(|e| e.to_string())
         })
