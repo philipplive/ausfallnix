@@ -2,10 +2,12 @@
 
 use super::*;
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PauseReq {
+    /// Grund, erscheint als Statusmeldung
     reason: Option<String>,
+    /// Ende der Pause; ohne `until` und `duration_seconds` gilt sie, bis sie aufgehoben wird
     until: Option<DateTime<Utc>>,
     /// Alternative zu `until`: Dauer in Sekunden ab jetzt
     duration_seconds: Option<i64>,

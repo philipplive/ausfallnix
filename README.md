@@ -127,6 +127,22 @@ Die Datenbank-Migrationen laufen beim Start automatisch.
 4. **Benachrichtigungen:** Unter *Benachrichtigungen* einen Webhook anlegen, mit *Testen* prüfen und eine Regel erstellen
    (z.B. Root-Gruppe, Status *Down*, 2 Minuten Verzögerung)
 
+## REST-API
+
+Alles, was die Weboberfläche kann, geht auch über die API unter `/api/v1`. Jeder Request braucht einen API-Key
+(`Authorization: Bearer <key>` oder Header `X-API-Key`); die Rollen `read`, `write` und `admin` legen fest, was er darf.
+
+Die vollständige Beschreibung aller Routen mit Parametern, Antworten und nötiger Rolle liefert Ausfallnix selbst als
+OpenAPI-Dokument (Version 3.1):
+
+```bash
+curl -H "Authorization: Bearer <key>" localhost:8080/api/v1/openapi.json -o openapi.json
+```
+
+Die Datei lässt sich in Postman, Bruno oder Insomnia importieren, auf [editor.swagger.io](https://editor.swagger.io)
+ansehen oder mit `openapi-generator` in einen Client übersetzen. Sie entsteht aus dem Code der Routen und passt
+damit immer zur laufenden Version.
+
 ## Konfiguration
 
 Umgebungsvariablen, bei Docker Compose in `.env`:

@@ -12,8 +12,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, PgPool};
+use utoipa::{IntoParams, ToSchema};
 
-use super::{ApiError, ApiResult, AppState, Caller, audit, ensure_object, json_or_default};
+use super::{ApiError, ApiResult, AppState, Caller, ErrorBody, audit, ensure_object, json_or_default};
 use crate::engine::{LiveState, topology};
 use crate::models::{ObjectKind, Patch, SettingsPatch, Status};
 use crate::sensors::Limits;
@@ -90,6 +91,7 @@ mod tags;
 mod dependencies;
 mod tree;
 mod import;
+mod per_kind;
 
 pub use groups::*;
 pub use devices::*;
@@ -100,3 +102,4 @@ pub use tags::*;
 pub use dependencies::*;
 pub use tree::*;
 pub use import::*;
+pub use per_kind::*;

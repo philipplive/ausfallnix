@@ -2,7 +2,18 @@
 
 use super::*;
 
-pub async fn system_info(client: &mut Client) -> Result<Value, String> {
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct SystemInfo {
+    pub sys_descr: String,
+    pub sys_object_id: String,
+    pub sys_name: String,
+    pub sys_contact: String,
+    pub sys_location: String,
+    /// Laufzeit des SNMP-Agenten (sysUpTime), nicht zwingend die des Geräts
+    pub agent_uptime_days: Option<f64>,
+}
+
+pub async fn system_info(client: &mut Client) -> Result<SystemInfo, String> {
     let oids = [SYS_DESCR, SYS_OBJECT_ID, SYS_UPTIME, SYS_CONTACT, SYS_NAME, SYS_LOCATION].map(<[u64]>::to_vec);
     let vars = client.get(&oids).await?;
     let get = |o: &[u64]| vars.iter().find(|(x, _)| x == o).map(|(_, v)| v.as_text()).unwrap_or_default();
@@ -11,24 +22,30 @@ pub async fn system_info(client: &mut Client) -> Result<Value, String> {
         .find(|(x, _)| x == SYS_UPTIME)
         .and_then(|(_, v)| v.as_f64())
         .map(|t| round2(t / 100.0 / 86400.0));
-    Ok(serde_json::json!({
-        "sys_descr": get(SYS_DESCR),
-        "sys_object_id": get(SYS_OBJECT_ID),
-        "sys_name": get(SYS_NAME),
-        "sys_contact": get(SYS_CONTACT),
-        "sys_location": get(SYS_LOCATION),
-        "agent_uptime_days": uptime_days,
-    }))
+    Ok(SystemInfo {
+        sys_descr: get(SYS_DESCR),
+        sys_object_id: get(SYS_OBJECT_ID),
+        sys_name: get(SYS_NAME),
+        sys_contact: get(SYS_CONTACT),
+        sys_location: get(SYS_LOCATION),
+        agent_uptime_days: uptime_days,
+    })
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, utoipa::ToSchema)]
 pub struct InterfaceInfo {
     pub if_index: u64,
+    /// ifName
     pub name: String,
+    /// ifDescr
     pub descr: String,
+    /// ifAlias
     pub alias: String,
+    /// ifType nach IANA, z.B. 6 = Ethernet, 24 = Loopback
     pub if_type: Option<i64>,
+    /// 1 = up, 2 = down, 3 = testing
     pub admin_status: Option<i64>,
+    /// 1 = up, 2 = down
     pub oper_status: Option<i64>,
     pub speed_mbps: Option<f64>,
 }
@@ -76,10 +93,12 @@ pub async fn interfaces(client: &mut Client) -> Result<Vec<InterfaceInfo>, Strin
     Ok(map.into_values().collect())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct StorageInfo {
     pub index: u64,
+    /// hrStorageDescr, z.B. `/` oder `Physical memory`
     pub descr: String,
+    /// `ram`, `virtual_memory`, `fixed_disk`, `removable_disk`, `network_disk`, `other`, …
     pub storage_type: String,
     pub total_bytes: f64,
     pub used_bytes: f64,

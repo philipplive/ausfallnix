@@ -2,29 +2,33 @@
 
 use super::*;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportReq {
+    /// Gruppe, unter der importiert wird (Standard: Root-Gruppe)
     parent_group_id: Option<i64>,
     groups: Vec<ImportGroup>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportGroup {
     name: String,
+    #[schema(value_type = Option<SettingsPatch>)]
     settings: Option<Value>,
     #[serde(default)]
+    #[schema(no_recursion)]
     groups: Vec<ImportGroup>,
     #[serde(default)]
     devices: Vec<ImportDevice>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportDevice {
     name: String,
     host: String,
+    #[schema(value_type = Option<SettingsPatch>)]
     settings: Option<Value>,
     #[serde(default)]
     tags: Vec<String>,
@@ -34,18 +38,20 @@ pub struct ImportDevice {
     sensors: Vec<ImportSensor>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportSensor {
     name: String,
     sensor_type: String,
     #[serde(default = "empty_object")]
+    #[schema(value_type = Object)]
     config: Value,
+    #[schema(value_type = Option<SettingsPatch>)]
     settings: Option<Value>,
     priority: Option<i16>,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, ToSchema)]
 pub struct ImportStats {
     groups_created: u32,
     groups_updated: u32,
@@ -95,6 +101,21 @@ fn validate_import(g: &ImportGroup) -> ApiResult<()> {
     g.groups.iter().try_for_each(validate_import)
 }
 
+/// Gruppen, Geräte und Sensoren importieren
+///
+/// Deklarativ und wiederholbar: Objekte werden über ihren Namen innerhalb der Ebene erkannt, vorhandene
+/// aktualisiert, fehlende angelegt. Gelöscht wird nichts. Der ganze Import läuft in einer Transaktion.
+#[utoipa::path(
+    post,
+    path = "/import",
+    tag = "Übersicht",
+    request_body = ImportReq,
+    responses(
+        (status = 200, description = "Was angelegt und was aktualisiert wurde", body = ImportStats),
+        (status = 400, description = "Ungültige Angaben, doppelte Namen oder zyklische Abhängigkeit", body = ErrorBody),
+        (status = 404, description = "`parent_group_id` nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn import(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,

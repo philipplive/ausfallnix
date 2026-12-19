@@ -2,12 +2,13 @@
 
 use super::*;
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub struct Group {
     id: i64,
     parent_id: Option<i64>,
     name: String,
     #[serde(serialize_with = "crate::models::serialize_masked")]
+    #[schema(value_type = SettingsPatch)]
     settings: Value,
     paused: bool,
     paused_until: Option<DateTime<Utc>>,
@@ -19,11 +20,21 @@ pub struct Group {
 
 const GROUP_COLS: &str = "id, parent_id, name, settings, paused, paused_until, pause_reason, position, created_at, updated_at";
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct GroupFilter {
+    /// Nur direkte Untergruppen dieser Gruppe
     parent_id: Option<i64>,
 }
 
+/// Gruppen auflisten
+#[utoipa::path(
+    get,
+    path = "/groups",
+    tag = "Gruppen",
+    params(GroupFilter),
+    responses((status = 200, description = "Gruppen, sortiert nach übergeordneter Gruppe, Position und Name", body = Vec<Group>))
+)]
 pub async fn list_groups(State(st): State<AppState>, Query(f): Query<GroupFilter>) -> ApiResult<Json<Vec<Group>>> {
     let rows = sqlx::query_as(&format!(
         "SELECT {GROUP_COLS} FROM groups WHERE ($1::bigint IS NULL OR parent_id = $1) ORDER BY parent_id NULLS FIRST, position, name"
@@ -34,6 +45,17 @@ pub async fn list_groups(State(st): State<AppState>, Query(f): Query<GroupFilter
     Ok(Json(rows))
 }
 
+/// Eine Gruppe
+#[utoipa::path(
+    get,
+    path = "/groups/{id}",
+    tag = "Gruppen",
+    params(("id" = i64, Path, description = "ID der Gruppe")),
+    responses(
+        (status = 200, description = "Die Gruppe", body = Group),
+        (status = 404, description = "Gruppe nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn get_group(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Group>> {
     let row = sqlx::query_as(&format!("SELECT {GROUP_COLS} FROM groups WHERE id = $1"))
         .bind(id)
@@ -43,16 +65,31 @@ pub async fn get_group(State(st): State<AppState>, Path(id): Path<i64>) -> ApiRe
     Ok(Json(row))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateGroup {
+    /// Übergeordnete Gruppe (Standard: Root-Gruppe)
     parent_id: Option<i64>,
     name: String,
+    #[schema(value_type = Option<SettingsPatch>)]
     settings: Option<Value>,
+    /// Reihenfolge unter den Geschwistern (Standard 0)
     #[serde(default)]
     position: i32,
 }
 
+/// Gruppe anlegen
+#[utoipa::path(
+    post,
+    path = "/groups",
+    tag = "Gruppen",
+    request_body = CreateGroup,
+    responses(
+        (status = 201, description = "Die neue Gruppe", body = Group),
+        (status = 400, description = "Ungültige Angaben", body = ErrorBody),
+        (status = 409, description = "In der übergeordneten Gruppe gibt es den Namen schon", body = ErrorBody),
+    )
+)]
 pub async fn create_group(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
@@ -78,16 +115,34 @@ pub async fn create_group(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateGroup {
     name: Option<String>,
+    /// Gruppe in eine andere verschieben
     parent_id: Option<i64>,
     /// Wird in die bestehenden Settings gemergt; `null`-Werte entfernen einen Schlüssel.
+    #[schema(value_type = Option<SettingsPatch>)]
     settings: Option<Value>,
     position: Option<i32>,
 }
 
+/// Gruppe ändern oder verschieben
+///
+/// Nur die gesendeten Felder ändern sich.
+#[utoipa::path(
+    patch,
+    path = "/groups/{id}",
+    tag = "Gruppen",
+    params(("id" = i64, Path, description = "ID der Gruppe")),
+    request_body = UpdateGroup,
+    responses(
+        (status = 200, description = "Die geänderte Gruppe", body = Group),
+        (status = 400, description = "Ungültige Angaben, Root-Gruppe verschoben oder zyklische Abhängigkeit", body = ErrorBody),
+        (status = 404, description = "Gruppe nicht gefunden", body = ErrorBody),
+        (status = 409, description = "In der übergeordneten Gruppe gibt es den Namen schon", body = ErrorBody),
+    )
+)]
 pub async fn update_group(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
@@ -150,6 +205,19 @@ pub async fn update_group(
     Ok(Json(row))
 }
 
+/// Gruppe löschen
+///
+/// Löscht auch alle Untergruppen, Geräte und Sensoren darunter samt Messdaten. Die Root-Gruppe lässt sich nicht löschen.
+#[utoipa::path(
+    delete,
+    path = "/groups/{id}",
+    tag = "Gruppen",
+    params(("id" = i64, Path, description = "ID der Gruppe")),
+    responses(
+        (status = 204, description = "Gelöscht"),
+        (status = 400, description = "Gruppe nicht gefunden oder Root-Gruppe", body = ErrorBody),
+    )
+)]
 pub async fn delete_group(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let r = sqlx::query("DELETE FROM groups WHERE id = $1 AND parent_id IS NOT NULL")
         .bind(id)

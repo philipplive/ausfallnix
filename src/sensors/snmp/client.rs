@@ -71,7 +71,7 @@ impl Creds {
 }
 
 /// Eigenständige (nicht vom Empfangspuffer abhängige) Kopie eines SNMP-Werts.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Val {
     Integer(i64),

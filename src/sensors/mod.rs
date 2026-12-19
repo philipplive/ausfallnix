@@ -22,7 +22,8 @@ use serde_json::{Value, json};
 
 use crate::models::Settings;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+/// Limits eines Kanals: über `max_*` bzw. unter `min_*` wird der Sensor `warning` oder `down`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, utoipa::ToSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
     pub enabled: bool,
@@ -30,6 +31,7 @@ pub struct Limits {
     pub max_warning: Option<f64>,
     pub min_warning: Option<f64>,
     pub min_error: Option<f64>,
+    /// Eigene Meldung statt der erzeugten
     pub message: Option<String>,
 }
 

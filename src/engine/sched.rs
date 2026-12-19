@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use serde::Serialize;
+use utoipa::ToSchema;
 
 use super::Engine;
 
@@ -66,6 +67,65 @@ impl SchedState {
     }
 }
 
+/// Ein Sensor in einer der Listen von `GET /scheduler`. Die Angaben zum Sensor sind `null`, wenn er
+/// gerade gelöscht wurde.
+#[derive(Serialize, ToSchema)]
+pub struct SchedItem {
+    id: i64,
+    name: Option<String>,
+    device_id: Option<i64>,
+    device: Option<String>,
+    #[serde(rename = "type")]
+    sensor_type: Option<String>,
+    /// Intervall in Sekunden
+    interval: Option<u64>,
+    /// Timeout in Sekunden
+    timeout: Option<u64>,
+    /// Seit wann der Sensor in seiner Phase ist (läuft, wartet auf einen Slot, wartet auf den Termin)
+    since: DateTime<Utc>,
+    elapsed_ms: i64,
+    /// Nächster geplanter Check; nur bei wartenden Sensoren
+    next_due: Option<DateTime<Utc>>,
+    last_duration_ms: Option<u64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SchedSummary {
+    sensors: usize,
+    /// Wird gerade geprüft
+    running: usize,
+    /// Fällig, wartet auf einen freien Slot (`MAX_CONCURRENT_CHECKS`)
+    queued: usize,
+    /// Wartet auf den nächsten Termin
+    waiting: usize,
+    /// Termin um mehr als 5 Sekunden überschritten
+    overdue: usize,
+    due_next_minute: usize,
+    max_concurrent: usize,
+    slots_free: usize,
+    checks_last_minute: u32,
+    /// Erwartete Checks pro Minute aus den Intervallen aller Sensoren
+    expected_per_minute: f64,
+    /// Über die jeweils letzte Prüfung jedes Sensors
+    avg_duration_ms: Option<u64>,
+    p95_duration_ms: Option<u64>,
+}
+
+/// Antwort von `GET /scheduler`
+#[derive(Serialize, ToSchema)]
+pub struct SchedulerOverview {
+    now: DateTime<Utc>,
+    summary: SchedSummary,
+    /// Höchstens 200, die am längsten laufenden zuerst
+    running: Vec<SchedItem>,
+    /// Höchstens 200, die am längsten wartenden zuerst
+    queued: Vec<SchedItem>,
+    /// Höchstens 200
+    overdue: Vec<SchedItem>,
+    /// Die nächsten 50 fälligen
+    upcoming: Vec<SchedItem>,
+}
+
 /// Ab wie viel Verspätung ein wartender Sensor als "überfällig" gilt
 const OVERDUE_GRACE: Duration = Duration::from_secs(5);
 const LIST_LIMIT: usize = 200;
@@ -111,7 +171,7 @@ impl Engine {
     }
 
     /// Übersicht für `GET /scheduler`
-    pub fn scheduler_overview(&self) -> Value {
+    pub fn scheduler_overview(&self) -> SchedulerOverview {
         let now = Utc::now();
         let topo = self.topology();
         let entries: Vec<(i64, Sched)> = self.sched.map.lock().unwrap().iter().map(|(k, v)| (*k, v.clone())).collect();
@@ -119,19 +179,19 @@ impl Engine {
 
         let item = |id: i64, s: &Sched| {
             let def = topo.sensors.get(&id);
-            json!({
-                "id": id,
-                "name": def.map(|d| d.name.as_str()),
-                "device_id": def.map(|d| d.device_id),
-                "device": def.map(|d| d.device_name.as_str()),
-                "type": def.map(|d| d.sensor_type.as_str()),
-                "interval": def.map(|d| d.settings.interval.as_secs()),
-                "timeout": def.map(|d| d.settings.timeout.as_secs()),
-                "since": s.since,
-                "elapsed_ms": (now - s.since).num_milliseconds().max(0),
-                "next_due": s.next_due,
-                "last_duration_ms": s.last_duration_ms,
-            })
+            SchedItem {
+                id,
+                name: def.map(|d| d.name.clone()),
+                device_id: def.map(|d| d.device_id),
+                device: def.map(|d| d.device_name.clone()),
+                sensor_type: def.map(|d| d.sensor_type.clone()),
+                interval: def.map(|d| d.settings.interval.as_secs()),
+                timeout: def.map(|d| d.settings.timeout.as_secs()),
+                since: s.since,
+                elapsed_ms: (now - s.since).num_milliseconds().max(0),
+                next_due: s.next_due,
+                last_duration_ms: s.last_duration_ms,
+            }
         };
 
         let mut running: Vec<&(i64, Sched)> = entries.iter().filter(|(_, s)| s.phase == Phase::Running).collect();
@@ -155,26 +215,26 @@ impl Engine {
         // Erwartete Last: Summe 1/Intervall über alle Sensoren
         let expected_per_min: f64 = topo.sensors.values().map(|d| 60.0 / d.settings.interval.as_secs_f64().max(1.0)).sum();
 
-        json!({
-            "now": now,
-            "summary": {
-                "sensors": topo.sensors.len(),
-                "running": running.len(),
-                "queued": queued.len(),
-                "waiting": waiting.len(),
-                "overdue": overdue.len(),
-                "due_next_minute": next_minute,
-                "max_concurrent": self.max_concurrent,
-                "slots_free": self.semaphore.available_permits(),
-                "checks_last_minute": rate,
-                "expected_per_minute": expected_per_min.round(),
-                "avg_duration_ms": avg,
-                "p95_duration_ms": p95,
+        SchedulerOverview {
+            now,
+            summary: SchedSummary {
+                sensors: topo.sensors.len(),
+                running: running.len(),
+                queued: queued.len(),
+                waiting: waiting.len(),
+                overdue: overdue.len(),
+                due_next_minute: next_minute,
+                max_concurrent: self.max_concurrent,
+                slots_free: self.semaphore.available_permits(),
+                checks_last_minute: rate,
+                expected_per_minute: expected_per_min.round(),
+                avg_duration_ms: avg,
+                p95_duration_ms: p95,
             },
-            "running": running.iter().take(LIST_LIMIT).map(|(id, s)| item(*id, s)).collect::<Vec<_>>(),
-            "queued": queued.iter().take(LIST_LIMIT).map(|(id, s)| item(*id, s)).collect::<Vec<_>>(),
-            "overdue": overdue.iter().take(LIST_LIMIT).map(|(id, s)| item(*id, s)).collect::<Vec<_>>(),
-            "upcoming": upcoming.iter().take(50).map(|(id, s)| item(*id, s)).collect::<Vec<_>>(),
-        })
+            running: running.iter().take(LIST_LIMIT).map(|(id, s)| item(*id, s)).collect(),
+            queued: queued.iter().take(LIST_LIMIT).map(|(id, s)| item(*id, s)).collect(),
+            overdue: overdue.iter().take(LIST_LIMIT).map(|(id, s)| item(*id, s)).collect(),
+            upcoming: upcoming.iter().take(50).map(|(id, s)| item(*id, s)).collect(),
+        }
     }
 }

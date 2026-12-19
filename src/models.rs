@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+use utoipa::ToSchema;
 
 /// Status eines Sensors. In der DB als `object_status`; in SQL immer per `::text` / `::object_status` gecastet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     #[default]
@@ -61,7 +62,7 @@ impl Status {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ObjectKind {
     Group,
@@ -166,17 +167,20 @@ impl Settings {
 }
 
 /// Vererbbare Einstellungen (Gruppe -> Gerät -> Sensor), wie sie über die API gesetzt werden.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsPatch {
+    /// Abstand der Prüfungen, 30 Sekunden bis 7 Tage (Standard 60)
     pub interval_seconds: Option<u64>,
+    /// Timeout einer Prüfung, 1 bis 300 Sekunden (Standard 20)
     pub timeout_seconds: Option<u64>,
     /// Anzahl Fehlversuche (Status `warning`), bevor der Sensor auf `down` geht.
     pub retries: Option<u32>,
     pub snmp: Option<SnmpSettings>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// SNMP-Zugangsdaten. Die Geheimnisse (`community`, `auth_password`, `priv_password`) kommen nur maskiert zurück.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SnmpSettings {
     /// "1", "2c" (Standard) oder "3"

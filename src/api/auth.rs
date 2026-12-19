@@ -30,7 +30,7 @@ const COOKIE: &str = "ausfallnix_session";
 /// Sessions laufen ab, wenn sie so lange nicht benutzt wurden (gleitend verlängert)
 const SESSION_TTL: chrono::TimeDelta = chrono::TimeDelta::days(7);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Read,

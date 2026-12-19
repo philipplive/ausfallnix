@@ -28,6 +28,7 @@ use sqlx::PgPool;
 
 use super::auth::Role;
 use super::{ApiResult, AppState, Caller};
+use crate::sysmon::{CpuSample, NetSample};
 use crate::engine::{WRITER_MAX_BUFFERED, WRITER_STATS};
 
 /// Puffer, bevor ein Job oder seine Wirkung als überfällig gilt
@@ -82,6 +83,50 @@ impl Slot {
     }
 }
 
+/// Antwort von `GET /health`. Die Abschnitte ohne festes Schema sind Diagnosedaten für die Seite «Health»
+/// der Weboberfläche; ihr Aufbau kann sich zwischen Versionen ändern. Jeder hat ein Feld `status`
+/// (`up`, `warning`, `down`, `unknown`) mit `message`, oder `error`, wenn er nicht lesbar war.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)] // beschreibt die Antwort; gebaut wird sie abschnittsweise als JSON
+pub struct Health {
+    /// CPU-Last des Rechners und Anteil des Ausfallnix-Prozesses
+    cpu: CpuSample,
+    /// Speicher und offene Dateien des Prozesses: `memory_bytes`, `open_files`, `open_files_limit`,
+    /// `open_files_needed`, `max_concurrent`, `status`, `message`
+    #[schema(value_type = Object)]
+    process: Value,
+    /// Netzwerkverkehr des Rechners; `null`, solange noch keine zwei Messungen vorliegen
+    network: Option<NetSample>,
+    /// Festplatte des Prozesses (unter Docker die des Containers): `path`, `usage`, `status`, `message`
+    #[schema(value_type = Object)]
+    disk: Value,
+    /// Eigene Datenbank: `name`, `size_bytes`, `sampled_at`
+    #[schema(value_type = Object)]
+    database: Value,
+    /// Schreiben in die Datenbank: `buffered`, `buffer_max`, `queue`, `queue_max`, `failed_flushes`,
+    /// `dropped_rows`, `last_ok`, `last_fail`, `status`, `message`
+    #[schema(value_type = Object)]
+    writer: Value,
+    /// Webhooks: Zähler der letzten 24 Stunden und die Warteschlange (`outbox`). Namen und
+    /// Fehlermeldungen (`targets`, `outbox.last_error`) nur mit Rolle `admin`.
+    #[schema(value_type = Object)]
+    webhooks: Value,
+    /// Wartung durch TimescaleDB: `status`, `jobs`, `compression`, `retention`, `aggregates`
+    #[schema(value_type = Object)]
+    maintenance: Value,
+}
+
+/// Zustand von Ausfallnix
+///
+/// CPU, Speicher, Festplatte, Datenbank, Schreibpuffer, Webhooks und die Wartungsjobs von TimescaleDB.
+/// Was die Datenbank abfragt, ist bis zu 30 Sekunden alt (`sampled_at`). Nicht zu verwechseln mit dem
+/// öffentlichen `/health` ohne Anmeldung, das nur «ok» und die Version meldet.
+#[utoipa::path(
+    get,
+    path = "/health",
+    tag = "System",
+    responses((status = 200, description = "Zustand aller Teile", body = Health))
+)]
 pub async fn health(State(st): State<AppState>, Extension(c): Extension<Caller>) -> ApiResult<Json<Value>> {
     let cache = &st.health_cache;
     let database = cache

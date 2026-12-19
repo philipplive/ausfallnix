@@ -2,6 +2,7 @@ mod admin;
 pub mod auth;
 mod data;
 mod objects;
+mod openapi;
 mod snmp;
 mod system;
 mod ui;
@@ -10,21 +11,24 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::Json;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower_http::trace::TraceLayer;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 use crate::engine::Engine;
 use crate::models::ObjectKind;
 use auth::{Role, UiAuth};
+pub use openapi::ErrorBody;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -163,7 +167,13 @@ pub async fn ensure_object(pool: &PgPool, kind: ObjectKind, id: i64) -> ApiResul
 
 pub fn router(state: AppState) -> Router {
     let not_found = || async { ApiError(StatusCode::NOT_FOUND, "Endpunkt nicht gefunden".into()) };
-    let api = api_routes().fallback(not_found).layer(middleware::from_fn_with_state(state.clone(), auth::api_auth));
+    // Die Beschreibung entsteht aus denselben Routen und wird einmal beim Start zu JSON
+    let (api, doc) = api_routes().split_for_parts();
+    let doc: Bytes = serde_json::to_vec(&openapi::finish(doc)).expect("OpenAPI document serializes").into();
+    let api = api
+        .route("/openapi.json", get(move || std::future::ready(([(axum::http::header::CONTENT_TYPE, "application/json")], doc.clone()))))
+        .fallback(not_found)
+        .layer(middleware::from_fn_with_state(state.clone(), auth::api_auth));
 
     let mut app = Router::new()
         .route("/health", get(health))
@@ -175,6 +185,8 @@ pub fn router(state: AppState) -> Router {
     if state.ui.enabled {
         use tower_http::compression::{CompressionLayer, CompressionLevel};
         let ui_api = api_routes()
+            .split_for_parts()
+            .0
             .route("/snapshot", get(ui::snapshot))
             .route("/events", get(ui::events))
             .route("/sparklines", post(ui::sparklines))
@@ -226,83 +238,76 @@ async fn security_headers(req: axum::extract::Request, next: middleware::Next) -
 
 /// Alle REST-Routen (ohne Auth); werden unter `/api/v1` (API-Key) und `/ui/api` (Session) eingehängt.
 /// Die nötige Rolle pro Route legt `auth::required_role` fest.
-fn api_routes() -> Router<AppState> {
+///
+/// `routes!()` nimmt Pfad und Methode aus dem `#[utoipa::path]` des Handlers und trägt ihn zugleich in
+/// die OpenAPI-Beschreibung ein (siehe `openapi`). Handler in einem `routes!()` teilen sich den Pfad.
+pub(crate) fn api_routes() -> OpenApiRouter<AppState> {
     use admin::*;
     use objects::*;
 
-    let mut api = Router::new()
-        .route("/tree", get(tree))
-        .route("/import", post(import))
-        .route("/sensor-types", get(sensor_types))
-        .route("/groups", get(list_groups).post(create_group))
-        .route("/groups/{id}", get(get_group).patch(update_group).delete(delete_group))
-        .route("/devices", get(list_devices).post(create_device))
-        .route("/devices/{id}", get(get_device).patch(update_device).delete(delete_device))
-        .route("/sensors", get(list_sensors).post(create_sensor))
-        .route("/sensors/{id}", get(get_sensor).patch(update_sensor).delete(delete_sensor))
-        .route("/sensors/{id}/check-now", post(check_now))
-        .route("/sensors/{id}/acknowledge", post(acknowledge))
-        .route("/sensors/{id}/channels", get(list_channels))
-        .route("/channels/{id}", get(get_channel).patch(update_channel))
-        .route("/channels/{id}/data", get(data::channel_data))
-        .route("/sensors/{id}/data", get(data::sensor_data))
-        .route("/sensors/{id}/results", get(data::results))
-        .route("/sensors/{id}/history", get(data::history))
-        .route("/sensors/{id}/uptime", get(data::uptime))
-        .route("/status", get(data::status_summary))
-        .route("/scheduler", get(scheduler))
-        .route("/health", get(system::health))
-        .route("/maintenance", get(list_maintenance).post(create_maintenance))
-        .route("/maintenance/{id}", delete(delete_maintenance))
-        .route("/notification-targets", get(list_targets).post(create_target))
-        .route("/notification-targets/{id}", get(get_target).patch(update_target).delete(delete_target))
-        .route("/notification-targets/{id}/test", post(test_target))
-        .route("/notification-triggers", get(list_triggers).post(create_trigger))
-        .route("/notification-triggers/{id}", axum::routing::patch(update_trigger).delete(delete_trigger))
-        .route("/notification-log", get(notification_log))
-        .route("/api-keys", get(list_keys).post(create_key))
-        .route("/api-keys/{id}", delete(revoke_key))
-        .route("/audit-log", get(audit_log))
-        .route("/devices/{id}/snmp/system", get(snmp::system))
-        .route("/devices/{id}/snmp/interfaces", get(snmp::interfaces))
-        .route("/devices/{id}/snmp/storage", get(snmp::storage))
-        .route("/devices/{id}/snmp/walk", get(snmp::walk))
-        .route("/devices/{id}/snmp/auto-sensors", post(snmp::auto_sensors));
-
-    // Gemeinsame Endpunkte für Gruppen, Geräte und Sensoren
-    for (seg, kind) in [("groups", ObjectKind::Group), ("devices", ObjectKind::Device), ("sensors", ObjectKind::Sensor)] {
-        api = api
-            .route(
-                &format!("/{seg}/{{id}}/pause"),
-                post(move |st: State<AppState>, c: Extension<Caller>, p: Path<i64>, b: Bytes| pause(st, c, p, b, kind)),
-            )
-            .route(
-                &format!("/{seg}/{{id}}/resume"),
-                post(move |st: State<AppState>, c: Extension<Caller>, p: Path<i64>| resume(st, c, p, kind)),
-            )
-            .route(
-                &format!("/{seg}/{{id}}/tags"),
-                get(move |st: State<AppState>, p: Path<i64>| get_tags(st, p, kind)).put(
-                    move |st: State<AppState>, c: Extension<Caller>, p: Path<i64>, b: Json<Vec<String>>| {
-                        put_tags(st, c, p, b, kind)
-                    },
-                ),
-            )
-            .route(
-                &format!("/{seg}/{{id}}/dependencies"),
-                get(move |st: State<AppState>, p: Path<i64>| get_dependencies(st, p, kind)).put(
-                    move |st: State<AppState>, c: Extension<Caller>, p: Path<i64>, b: Json<DependenciesReq>| {
-                        put_dependencies(st, c, p, b, kind)
-                    },
-                ),
-            );
-    }
-
-    api
+    OpenApiRouter::new()
+        .routes(routes!(tree))
+        .routes(routes!(import))
+        .routes(routes!(data::status_summary))
+        .routes(routes!(sensor_types))
+        .routes(routes!(list_groups, create_group))
+        .routes(routes!(get_group, update_group, delete_group))
+        .routes(routes!(list_devices, create_device))
+        .routes(routes!(get_device, update_device, delete_device))
+        .routes(routes!(list_sensors, create_sensor))
+        .routes(routes!(get_sensor, update_sensor, delete_sensor))
+        .routes(routes!(check_now))
+        .routes(routes!(acknowledge))
+        .routes(routes!(list_channels))
+        .routes(routes!(get_channel, update_channel))
+        .routes(routes!(data::channel_data))
+        .routes(routes!(data::sensor_data))
+        .routes(routes!(data::results))
+        .routes(routes!(data::history))
+        .routes(routes!(data::uptime))
+        .routes(routes!(scheduler))
+        .routes(routes!(system::health))
+        .routes(routes!(list_maintenance, create_maintenance))
+        .routes(routes!(delete_maintenance))
+        .routes(routes!(list_targets, create_target))
+        .routes(routes!(get_target, update_target, delete_target))
+        .routes(routes!(test_target))
+        .routes(routes!(list_triggers, create_trigger))
+        .routes(routes!(update_trigger, delete_trigger))
+        .routes(routes!(notification_log))
+        .routes(routes!(list_keys, create_key))
+        .routes(routes!(revoke_key))
+        .routes(routes!(audit_log))
+        .routes(routes!(snmp::system))
+        .routes(routes!(snmp::interfaces))
+        .routes(routes!(snmp::storage))
+        .routes(routes!(snmp::walk))
+        .routes(routes!(snmp::auto_sensors))
+        // Pause, Tags und Abhängigkeiten: je ein Handler pro Art (siehe objects::per_kind)
+        .routes(routes!(pause_group))
+        .routes(routes!(resume_group))
+        .routes(routes!(get_tags_group, put_tags_group))
+        .routes(routes!(get_dependencies_group, put_dependencies_group))
+        .routes(routes!(pause_device))
+        .routes(routes!(resume_device))
+        .routes(routes!(get_tags_device, put_tags_device))
+        .routes(routes!(get_dependencies_device, put_dependencies_device))
+        .routes(routes!(pause_sensor))
+        .routes(routes!(resume_sensor))
+        .routes(routes!(get_tags_sensor, put_tags_sensor))
+        .routes(routes!(get_dependencies_sensor, put_dependencies_sensor))
 }
 
-/// Scheduler-Übersicht: laufende, wartende, überfällige und als Nächstes fällige Checks (aus dem Speicher)
-async fn scheduler(State(st): State<AppState>) -> Json<Value> {
+/// Scheduler-Übersicht
+///
+/// Laufende, wartende, überfällige und als Nächstes fällige Checks, dazu Auslastung und Dauer der Prüfungen.
+#[utoipa::path(
+    get,
+    path = "/scheduler",
+    tag = "System",
+    responses((status = 200, description = "Aktueller Stand aus dem Speicher", body = crate::engine::SchedulerOverview))
+)]
+async fn scheduler(State(st): State<AppState>) -> Json<crate::engine::SchedulerOverview> {
     Json(st.engine.scheduler_overview())
 }
 

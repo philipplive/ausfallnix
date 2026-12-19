@@ -23,7 +23,7 @@ use sysinfo::{Networks, ProcessRefreshKind, ProcessesToUpdate, System};
 
 const INTERVAL: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, Serialize, utoipa::ToSchema)]
 pub struct CpuSample {
     /// Zeitpunkt der letzten Messung; `None`, solange noch keine zwei Messungen vorliegen
     pub sampled_at: Option<DateTime<Utc>>,
@@ -43,7 +43,7 @@ pub struct CpuSample {
 }
 
 /// Netzwerkverkehr aller Interfaces ausser Loopback (und ohne solche, die nie Verkehr hatten) zusammen, gemittelt über das Messintervall
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, utoipa::ToSchema)]
 pub struct NetSample {
     pub sampled_at: DateTime<Utc>,
     pub rx_bits_per_sec: f64,

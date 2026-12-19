@@ -2,14 +2,17 @@
 
 use super::*;
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub struct Channel {
     id: i64,
     sensor_id: i64,
+    /// Fester Schlüssel des Kanals innerhalb des Sensors, z.B. `ping_time`
     key: String,
     name: String,
     unit: Option<String>,
+    /// Hauptkanal: sein Wert steht in Listen und Sparklines
     is_primary: bool,
+    /// In Diagrammen und `/sensors/{id}/data` ausgeblendet
     hidden: bool,
     limits_enabled: bool,
     limit_max_error: Option<f64>,
@@ -22,6 +25,17 @@ pub struct Channel {
 const CHANNEL_COLS: &str = "id, sensor_id, key, name, unit, is_primary, hidden, limits_enabled, limit_max_error,
                             limit_max_warning, limit_min_warning, limit_min_error, limit_message";
 
+/// Kanäle eines Sensors
+#[utoipa::path(
+    get,
+    path = "/sensors/{id}/channels",
+    tag = "Kanäle",
+    params(("id" = i64, Path, description = "ID des Sensors")),
+    responses(
+        (status = 200, description = "Kanäle, der Hauptkanal zuerst", body = Vec<Channel>),
+        (status = 404, description = "Sensor nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn list_channels(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Vec<Channel>>> {
     ensure_object(&st.pool, ObjectKind::Sensor, id).await?;
     let rows = sqlx::query_as(&format!(
@@ -33,6 +47,17 @@ pub async fn list_channels(State(st): State<AppState>, Path(id): Path<i64>) -> A
     Ok(Json(rows))
 }
 
+/// Ein Kanal
+#[utoipa::path(
+    get,
+    path = "/channels/{id}",
+    tag = "Kanäle",
+    params(("id" = i64, Path, description = "ID des Kanals")),
+    responses(
+        (status = 200, description = "Der Kanal", body = Channel),
+        (status = 404, description = "Kanal nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn get_channel(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Channel>> {
     let row = sqlx::query_as(&format!("SELECT {CHANNEL_COLS} FROM channels WHERE id = $1"))
         .bind(id)
@@ -42,17 +67,33 @@ pub async fn get_channel(State(st): State<AppState>, Path(id): Path<i64>) -> Api
     Ok(Json(row))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateChannel {
     name: Option<String>,
+    /// `null` entfernt die Einheit
     #[serde(default)]
+    #[schema(value_type = Option<String>)]
     unit: Patch<String>,
     hidden: Option<bool>,
     /// Ersetzt alle Limits.
     limits: Option<Limits>,
 }
 
+/// Kanal ändern (Name, Einheit, Limits)
+///
+/// Nur die gesendeten Felder ändern sich. `limits` ersetzt alle Limits des Kanals.
+#[utoipa::path(
+    patch,
+    path = "/channels/{id}",
+    tag = "Kanäle",
+    params(("id" = i64, Path, description = "ID des Kanals")),
+    request_body = UpdateChannel,
+    responses(
+        (status = 200, description = "Der geänderte Kanal", body = Channel),
+        (status = 404, description = "Kanal nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn update_channel(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,

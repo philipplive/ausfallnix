@@ -7,9 +7,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use utoipa::{IntoParams, ToSchema};
 
 use super::auth::Role;
-use super::{ApiError, ApiResult, AppState, Caller, audit, ensure_object};
+use super::{ApiError, ApiResult, AppState, Caller, ErrorBody, audit, ensure_object};
 use crate::engine::topology::Target;
 use crate::models::{ObjectKind, Status};
 
@@ -17,11 +18,13 @@ use crate::models::{ObjectKind, Status};
 // API-Keys
 // ---------------------------------------------------------------
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub struct ApiKey {
     id: i64,
     name: String,
+    /// Anfang des Keys, zum Wiedererkennen
     prefix: String,
+    #[schema(value_type = Role)]
     role: String,
     /// Kompatibilität: `role = 'read'`
     read_only: bool,
@@ -33,6 +36,15 @@ pub struct ApiKey {
     sessions: i64,
 }
 
+/// API-Keys auflisten
+///
+/// Auch widerrufene; den Key selbst zeigt die Liste nie, nur seinen Anfang (`prefix`).
+#[utoipa::path(
+    get,
+    path = "/api-keys",
+    tag = "API-Keys",
+    responses((status = 200, description = "Alle Keys, aktive zuerst", body = Vec<ApiKey>))
+)]
 pub async fn list_keys(State(st): State<AppState>) -> ApiResult<Json<Vec<ApiKey>>> {
     let rows = sqlx::query_as(
         "SELECT id, name, prefix, role, role = 'read' AS read_only, expires_at, last_used_at, created_at, revoked_at,
@@ -44,22 +56,49 @@ pub async fn list_keys(State(st): State<AppState>) -> ApiResult<Json<Vec<ApiKey>
     Ok(Json(rows))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateKey {
     name: String,
     /// `read`, `write` oder `admin` (Standard: `write`)
     role: Option<Role>,
     /// Veraltet, entspricht `role: "read"`
+    #[schema(deprecated)]
     read_only: Option<bool>,
+    /// Ablauf des Keys (Standard: läuft nicht ab)
     expires_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Serialize, ToSchema)]
+pub struct CreatedKey {
+    id: i64,
+    name: String,
+    role: Role,
+    /// Der Key im Klartext; wird nur hier angezeigt
+    #[schema(example = "ax_3f9c…")]
+    token: String,
+    note: &'static str,
+}
+
+/// API-Key erstellen
+///
+/// Der Key steht nur in dieser Antwort (`token`); gespeichert wird sein Hash.
+#[utoipa::path(
+    post,
+    path = "/api-keys",
+    tag = "API-Keys",
+    request_body = CreateKey,
+    responses(
+        (status = 201, description = "Der neue Key mit dem Token im Klartext", body = CreatedKey),
+        (status = 400, description = "Ungültige Angaben", body = ErrorBody),
+        (status = 409, description = "Es gibt schon einen aktiven Key mit diesem Namen", body = ErrorBody),
+    )
+)]
 pub async fn create_key(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
     Json(b): Json<CreateKey>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<CreatedKey>)> {
     let name = b.name.trim();
     if name.is_empty() {
         return Err(ApiError::bad("name darf nicht leer sein"));
@@ -88,11 +127,23 @@ pub async fn create_key(
     audit(&st.pool, &c, "create", "api_key", Some(id), json!({ "name": name, "role": role.as_str(), "expires_at": b.expires_at })).await;
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "id": id, "name": name, "role": role.as_str(), "token": token, "note": "Der Token wird nur einmal angezeigt" })),
+        Json(CreatedKey { id, name: name.to_string(), role, token, note: "Der Token wird nur einmal angezeigt" }),
     ))
 }
 
 /// Widerruft einen Key und beendet seine UI-Sessions. Der letzte aktive Admin-Key kann nicht widerrufen werden.
+#[utoipa::path(
+    delete,
+    path = "/api-keys/{id}",
+    tag = "API-Keys",
+    summary = "API-Key widerrufen",
+    params(("id" = i64, Path, description = "ID des Keys")),
+    responses(
+        (status = 204, description = "Widerrufen; gilt sofort"),
+        (status = 404, description = "Kein aktiver Key mit dieser ID", body = ErrorBody),
+        (status = 409, description = "Der letzte aktive Admin-Key lässt sich nicht widerrufen", body = ErrorBody),
+    )
+)]
 pub async fn revoke_key(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let mut tx = st.pool.begin().await?;
     // Sperre gegen zwei gleichzeitige Widerrufe der letzten beiden Admin-Keys
@@ -129,9 +180,10 @@ pub async fn revoke_key(State(st): State<AppState>, Extension(c): Extension<Call
 // Wartungsfenster
 // ---------------------------------------------------------------
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub struct Maintenance {
     id: i64,
+    #[schema(value_type = ObjectKind)]
     object_kind: String,
     object_id: i64,
     starts_at: DateTime<Utc>,
@@ -139,8 +191,10 @@ pub struct Maintenance {
     reason: Option<String>,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct MaintenanceFilter {
+    #[param(inline)]
     object_kind: Option<ObjectKind>,
     object_id: Option<i64>,
     /// nur laufende und zukünftige
@@ -148,6 +202,14 @@ pub struct MaintenanceFilter {
     upcoming: bool,
 }
 
+/// Wartungsfenster auflisten
+#[utoipa::path(
+    get,
+    path = "/maintenance",
+    tag = "Wartung",
+    params(MaintenanceFilter),
+    responses((status = 200, description = "Wartungsfenster, das späteste zuerst", body = Vec<Maintenance>))
+)]
 pub async fn list_maintenance(State(st): State<AppState>, Query(f): Query<MaintenanceFilter>) -> ApiResult<Json<Vec<Maintenance>>> {
     let rows = sqlx::query_as(
         "SELECT id, object_kind::text AS object_kind, object_id, starts_at, ends_at, reason FROM maintenance_windows
@@ -163,7 +225,7 @@ pub async fn list_maintenance(State(st): State<AppState>, Query(f): Query<Mainte
     Ok(Json(rows))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateMaintenance {
     object_kind: ObjectKind,
@@ -173,6 +235,20 @@ pub struct CreateMaintenance {
     reason: Option<String>,
 }
 
+/// Wartungsfenster anlegen
+///
+/// Zwischen `starts_at` und `ends_at` ist das Objekt mit allem darunter pausiert.
+#[utoipa::path(
+    post,
+    path = "/maintenance",
+    tag = "Wartung",
+    request_body = CreateMaintenance,
+    responses(
+        (status = 201, description = "Das neue Wartungsfenster", body = Maintenance),
+        (status = 400, description = "`ends_at` liegt nicht nach `starts_at`", body = ErrorBody),
+        (status = 404, description = "Objekt nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn create_maintenance(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
@@ -199,6 +275,17 @@ pub async fn create_maintenance(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
+/// Wartungsfenster löschen
+#[utoipa::path(
+    delete,
+    path = "/maintenance/{id}",
+    tag = "Wartung",
+    params(("id" = i64, Path, description = "ID des Wartungsfensters")),
+    responses(
+        (status = 204, description = "Gelöscht"),
+        (status = 404, description = "Wartungsfenster nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn delete_maintenance(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let r = sqlx::query("DELETE FROM maintenance_windows WHERE id = $1").bind(id).execute(&st.pool).await?;
     if r.rows_affected() == 0 {
@@ -213,11 +300,14 @@ pub async fn delete_maintenance(State(st): State<AppState>, Extension(c): Extens
 // Benachrichtigungsziele
 // ---------------------------------------------------------------
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub struct NotificationTarget {
     id: i64,
     name: String,
+    /// Immer `webhook`
     kind: String,
+    /// `{"url": "https://…", "headers": {"Authorization": "…"}}`
+    #[schema(value_type = Object)]
     config: Value,
     enabled: bool,
 }
@@ -267,6 +357,13 @@ async fn fetch_target(st: &AppState, id: i64) -> ApiResult<NotificationTarget> {
         .ok_or(ApiError::not_found("Webhook"))
 }
 
+/// Webhooks auflisten
+#[utoipa::path(
+    get,
+    path = "/notification-targets",
+    tag = "Benachrichtigungen",
+    responses((status = 200, description = "Webhooks, sortiert nach Name; Header-Werte sind maskiert", body = Vec<NotificationTarget>))
+)]
 pub async fn list_targets(State(st): State<AppState>) -> ApiResult<Json<Vec<NotificationTarget>>> {
     let rows: Vec<NotificationTarget> =
         sqlx::query_as("SELECT id, name, kind, config, enabled FROM notification_targets ORDER BY name")
@@ -275,17 +372,30 @@ pub async fn list_targets(State(st): State<AppState>) -> ApiResult<Json<Vec<Noti
     Ok(Json(rows.into_iter().map(masked).collect()))
 }
 
+/// Ein Webhook
+#[utoipa::path(
+    get,
+    path = "/notification-targets/{id}",
+    tag = "Benachrichtigungen",
+    params(("id" = i64, Path, description = "ID des Webhooks")),
+    responses(
+        (status = 200, description = "Der Webhook; Header-Werte sind maskiert", body = NotificationTarget),
+        (status = 404, description = "Webhook nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn get_target(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<NotificationTarget>> {
     Ok(Json(masked(fetch_target(&st, id).await?)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTarget {
     name: String,
     /// Nur `webhook` (Standard)
     #[serde(default = "webhook")]
     kind: String,
+    /// `{"url": "https://…", "headers": {"Authorization": "…"}}`; `headers` ist optional
+    #[schema(value_type = Object)]
     config: Value,
     #[serde(default = "yes")]
     enabled: bool,
@@ -299,6 +409,20 @@ fn webhook() -> String {
     "webhook".into()
 }
 
+/// Webhook anlegen
+///
+/// Ausfallnix sendet jede Meldung als JSON per `POST` an die URL; Slack-kompatible Empfänger lesen daraus das Feld `text`.
+#[utoipa::path(
+    post,
+    path = "/notification-targets",
+    tag = "Benachrichtigungen",
+    request_body = CreateTarget,
+    responses(
+        (status = 201, description = "Der neue Webhook", body = NotificationTarget),
+        (status = 400, description = "Ungültige Angaben", body = ErrorBody),
+        (status = 409, description = "Es gibt schon einen Webhook mit diesem Namen", body = ErrorBody),
+    )
+)]
 pub async fn create_target(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
@@ -325,14 +449,31 @@ pub async fn create_target(
     Ok((StatusCode::CREATED, Json(masked(row))))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateTarget {
     name: Option<String>,
+    #[schema(value_type = Option<Object>)]
     config: Option<Value>,
     enabled: Option<bool>,
 }
 
+/// Webhook ändern
+///
+/// Nur die gesendeten Felder ändern sich; `config` wird als Ganzes ersetzt.
+#[utoipa::path(
+    patch,
+    path = "/notification-targets/{id}",
+    tag = "Benachrichtigungen",
+    params(("id" = i64, Path, description = "ID des Webhooks")),
+    request_body = UpdateTarget,
+    responses(
+        (status = 200, description = "Der geänderte Webhook", body = NotificationTarget),
+        (status = 400, description = "Ungültige Angaben", body = ErrorBody),
+        (status = 404, description = "Webhook nicht gefunden", body = ErrorBody),
+        (status = 409, description = "Es gibt schon einen Webhook mit diesem Namen", body = ErrorBody),
+    )
+)]
 pub async fn update_target(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
@@ -363,6 +504,19 @@ pub async fn update_target(
     Ok(Json(masked(row)))
 }
 
+/// Webhook löschen
+///
+/// Löscht auch die Regeln, die ihn verwenden.
+#[utoipa::path(
+    delete,
+    path = "/notification-targets/{id}",
+    tag = "Benachrichtigungen",
+    params(("id" = i64, Path, description = "ID des Webhooks")),
+    responses(
+        (status = 204, description = "Gelöscht"),
+        (status = 404, description = "Webhook nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn delete_target(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let r = sqlx::query("DELETE FROM notification_targets WHERE id = $1").bind(id).execute(&st.pool).await?;
     if r.rows_affected() == 0 {
@@ -373,7 +527,20 @@ pub async fn delete_target(State(st): State<AppState>, Extension(c): Extension<C
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn test_target(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
+/// Testmeldung an einen Webhook senden
+///
+/// Die Meldung hat denselben Aufbau wie eine echte, mit `event: "test"`. Der Versuch steht danach im Protokoll.
+#[utoipa::path(
+    post,
+    path = "/notification-targets/{id}/test",
+    tag = "Benachrichtigungen",
+    params(("id" = i64, Path, description = "ID des Webhooks")),
+    responses(
+        (status = 200, description = "Ergebnis des Versands; auch ein Fehlschlag kommt mit 200", body = TestResult),
+        (status = 404, description = "Webhook nicht gefunden", body = ErrorBody),
+    )
+)]
+pub async fn test_target(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<TestResult>> {
     let t = fetch_target(&st, id).await?;
     let target = Target { id: t.id, name: t.name, kind: t.kind, config: t.config };
     // Gleicher Aufbau wie eine echte Meldung, damit der Test auch prüft, ob der Empfänger das Format annimmt
@@ -388,20 +555,30 @@ pub async fn test_target(State(st): State<AppState>, Path(id): Path<i64>) -> Api
         "time": Utc::now(),
     });
     match st.engine.send_notification(None, &target, None, payload).await {
-        Ok(()) => Ok(Json(json!({ "success": true }))),
-        Err(e) => Ok(Json(json!({ "success": false, "error": e }))),
+        Ok(()) => Ok(Json(TestResult { success: true, error: None })),
+        Err(e) => Ok(Json(TestResult { success: false, error: Some(e) })),
     }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TestResult {
+    success: bool,
+    /// Nur bei einem Fehlschlag, z.B. `HTTP 404 Not Found`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
 // ---------------------------------------------------------------
 // Trigger
 // ---------------------------------------------------------------
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub struct NotificationTrigger {
     id: i64,
+    #[schema(value_type = ObjectKind)]
     object_kind: String,
     object_id: i64,
+    #[schema(value_type = Vec<Status>)]
     statuses: Vec<String>,
     delay_seconds: i32,
     notify_recovery: bool,
@@ -412,12 +589,22 @@ pub struct NotificationTrigger {
 const TRIGGER_COLS: &str = "id, object_kind::text AS object_kind, object_id, statuses::text[] AS statuses, delay_seconds,
                             notify_recovery, target_id, enabled";
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct TriggerFilter {
+    #[param(inline)]
     object_kind: Option<ObjectKind>,
     object_id: Option<i64>,
 }
 
+/// Regeln auflisten
+#[utoipa::path(
+    get,
+    path = "/notification-triggers",
+    tag = "Benachrichtigungen",
+    params(TriggerFilter),
+    responses((status = 200, description = "Regeln, sortiert nach ID", body = Vec<NotificationTrigger>))
+)]
 pub async fn list_triggers(State(st): State<AppState>, Query(f): Query<TriggerFilter>) -> ApiResult<Json<Vec<NotificationTrigger>>> {
     let rows = sqlx::query_as(&format!(
         "SELECT {TRIGGER_COLS} FROM notification_triggers
@@ -440,15 +627,18 @@ fn status_strings(s: &[Status]) -> ApiResult<Vec<String>> {
     Ok(s.iter().map(|x| x.as_str().to_string()).collect())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTrigger {
     object_kind: ObjectKind,
     object_id: i64,
+    /// Bei einem Wechsel in einen dieser Status wird gemeldet: `up`, `warning`, `down`, `unusual` (Standard `["down"]`)
     #[serde(default = "default_statuses")]
     statuses: Vec<Status>,
+    /// Erst melden, wenn der Status so lange unverändert anhält (Standard 0)
     #[serde(default)]
     delay_seconds: i32,
+    /// Entwarnung senden, wenn der Sensor nach einer Meldung wieder `up` ist (Standard `true`)
     #[serde(default = "yes")]
     notify_recovery: bool,
     target_id: i64,
@@ -460,6 +650,20 @@ fn default_statuses() -> Vec<Status> {
     vec![Status::Down]
 }
 
+/// Regel anlegen
+///
+/// Eine Regel gilt für ein Objekt und alles darunter: wechselt ein Sensor in einen der `statuses`, geht eine Meldung an den Webhook.
+#[utoipa::path(
+    post,
+    path = "/notification-triggers",
+    tag = "Benachrichtigungen",
+    request_body = CreateTrigger,
+    responses(
+        (status = 201, description = "Die neue Regel", body = NotificationTrigger),
+        (status = 400, description = "Ungültige Angaben oder unbekannter Webhook", body = ErrorBody),
+        (status = 404, description = "Objekt nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn create_trigger(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
@@ -485,7 +689,7 @@ pub async fn create_trigger(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateTrigger {
     statuses: Option<Vec<Status>>,
@@ -495,6 +699,21 @@ pub struct UpdateTrigger {
     enabled: Option<bool>,
 }
 
+/// Regel ändern
+///
+/// Nur die gesendeten Felder ändern sich.
+#[utoipa::path(
+    patch,
+    path = "/notification-triggers/{id}",
+    tag = "Benachrichtigungen",
+    params(("id" = i64, Path, description = "ID der Regel")),
+    request_body = UpdateTrigger,
+    responses(
+        (status = 200, description = "Die geänderte Regel", body = NotificationTrigger),
+        (status = 400, description = "Ungültige Angaben oder unbekannter Webhook", body = ErrorBody),
+        (status = 404, description = "Regel nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn update_trigger(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
@@ -525,6 +744,17 @@ pub async fn update_trigger(
     Ok(Json(row))
 }
 
+/// Regel löschen
+#[utoipa::path(
+    delete,
+    path = "/notification-triggers/{id}",
+    tag = "Benachrichtigungen",
+    params(("id" = i64, Path, description = "ID der Regel")),
+    responses(
+        (status = 204, description = "Gelöscht"),
+        (status = 404, description = "Regel nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn delete_trigger(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let r = sqlx::query("DELETE FROM notification_triggers WHERE id = $1").bind(id).execute(&st.pool).await?;
     if r.rows_affected() == 0 {
@@ -539,13 +769,16 @@ pub async fn delete_trigger(State(st): State<AppState>, Extension(c): Extension<
 // Logs
 // ---------------------------------------------------------------
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct LogQuery {
+    /// Höchstzahl Einträge, 1 bis 10000 (Standard 100)
     limit: Option<i64>,
+    /// Nur Meldungen zu diesem Sensor
     sensor_id: Option<i64>,
 }
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub struct NotificationLogRow {
     time: DateTime<Utc>,
     trigger_id: Option<i64>,
@@ -554,10 +787,22 @@ pub struct NotificationLogRow {
     target_name: Option<String>,
     sensor_id: Option<i64>,
     success: bool,
+    /// Die gesendete Meldung
+    #[schema(value_type = Option<Object>)]
     payload: Option<Value>,
     error: Option<String>,
 }
 
+/// Protokoll der Zustellung
+///
+/// Jeder Versuch, eine Meldung an einen Webhook zu senden, mit Erfolg oder Fehler.
+#[utoipa::path(
+    get,
+    path = "/notification-log",
+    tag = "Benachrichtigungen",
+    params(LogQuery),
+    responses((status = 200, description = "Zustellversuche, der neueste zuerst", body = Vec<NotificationLogRow>))
+)]
 pub async fn notification_log(State(st): State<AppState>, Query(q): Query<LogQuery>) -> ApiResult<Json<Vec<NotificationLogRow>>> {
     Ok(Json(
         sqlx::query_as(
@@ -572,7 +817,7 @@ pub async fn notification_log(State(st): State<AppState>, Query(q): Query<LogQue
     ))
 }
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub struct AuditRow {
     time: DateTime<Utc>,
     api_key_id: Option<i64>,
@@ -581,9 +826,21 @@ pub struct AuditRow {
     action: String,
     object_kind: String,
     object_id: Option<i64>,
+    /// Einzelheiten der Änderung; Geheimnisse sind maskiert
+    #[schema(value_type = Option<Object>)]
     data: Option<Value>,
 }
 
+/// Audit-Log
+///
+/// Jede Änderung über die API oder die Weboberfläche, mit dem Key, der sie ausgelöst hat.
+#[utoipa::path(
+    get,
+    path = "/audit-log",
+    tag = "System",
+    params(("limit" = Option<i64>, Query, description = "Höchstzahl Einträge, 1 bis 10000 (Standard 100)")),
+    responses((status = 200, description = "Einträge, der neueste zuerst", body = Vec<AuditRow>))
+)]
 pub async fn audit_log(State(st): State<AppState>, Query(q): Query<LogQuery>) -> ApiResult<Json<Vec<AuditRow>>> {
     Ok(Json(
         sqlx::query_as(

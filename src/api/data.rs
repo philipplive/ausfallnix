@@ -4,13 +4,12 @@ use std::collections::HashMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use sqlx::PgPool;
+use utoipa::ToSchema;
 
-use super::{ApiError, ApiResult, AppState, ensure_object};
+use super::{ApiError, ApiResult, AppState, ErrorBody, ensure_object};
 use crate::models::{ObjectKind, Status};
 
 /// Akzeptiert RFC 3339, `now` oder relative Angaben wie `-24h`, `-7d`, `-30m`.
@@ -116,11 +115,13 @@ impl RangeQuery {
     }
 }
 
-#[derive(Serialize, sqlx::FromRow)]
-struct Point {
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
+pub struct Point {
     #[serde(skip)]
     channel_id: i64,
+    /// Zeitpunkt der Messung bzw. Beginn des Buckets
     time: DateTime<Utc>,
+    /// Mittelwert des Buckets; bei Rohdaten der Messwert (dann sind `min` und `max` gleich)
     avg: f64,
     min: f64,
     max: f64,
@@ -172,19 +173,21 @@ async fn fetch_points(
 }
 
 /// Zeitachse der spaltenweisen Ausgabe in Unix-Sekunden: Buckets ganzzahlig, Rohdaten mit Millisekunden
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 #[serde(untagged)]
-enum Times {
+pub enum Times {
     Buckets(Vec<i64>),
     Exact(Vec<f64>),
 }
 
 /// Punkte eines Kanals spaltenweise (`format=columns`): kompakter als ein Objekt pro Punkt und
 /// ohne Umweg in Chart-Bibliotheken verwendbar. Bei Rohdaten entfallen `min` und `max` (= `avg`).
-#[derive(Serialize)]
-struct Columns {
+#[derive(Serialize, ToSchema)]
+pub struct Columns {
+    /// Unix-Sekunden: bei Aggregaten ganzzahlig (Beginn des Buckets), bei Rohdaten mit Millisekunden
     t: Times,
     avg: Vec<f64>,
+    /// Fehlt bei Rohdaten (= `avg`)
     #[serde(skip_serializing_if = "Option::is_none")]
     min: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -227,8 +230,8 @@ fn round_sig(v: f64) -> f64 {
     }
 }
 
-#[derive(Serialize, sqlx::FromRow)]
-struct ChannelInfo {
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
+pub struct ChannelInfo {
     id: i64,
     key: String,
     name: String,
@@ -237,25 +240,47 @@ struct ChannelInfo {
 }
 
 /// Antwort von `/channels/{id}/data?format=columns`
-#[derive(Serialize)]
-struct ChannelColumns {
+#[derive(Serialize, ToSchema)]
+pub struct ChannelColumns {
     channel: ChannelInfo,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
+    /// Verwendete Auflösung: `raw`, `5m` oder `1h`
     resolution: &'static str,
+    /// Bucket-Breite in Sekunden; `null` bei Rohdaten
     step: Option<i64>,
     columns: Columns,
 }
 
-#[derive(Serialize)]
-struct SeriesColumns {
+/// Antwort von `/channels/{id}/data` (Standard, `format=rows`)
+#[derive(Serialize, ToSchema)]
+pub struct ChannelRows {
+    channel: ChannelInfo,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    /// Verwendete Auflösung: `raw`, `5m` oder `1h`
+    resolution: &'static str,
+    /// Bucket-Breite in Sekunden; `null` bei Rohdaten
+    step: Option<i64>,
+    points: Vec<Point>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum ChannelData {
+    Rows(ChannelRows),
+    Columns(ChannelColumns),
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SeriesColumns {
     channel: ChannelInfo,
     columns: Columns,
 }
 
 /// Antwort von `/sensors/{id}/data?format=columns`
-#[derive(Serialize)]
-struct SensorColumns {
+#[derive(Serialize, ToSchema)]
+pub struct SensorColumns {
     sensor_id: i64,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
@@ -264,7 +289,53 @@ struct SensorColumns {
     channels: Vec<SeriesColumns>,
 }
 
-pub async fn channel_data(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<RangeQuery>) -> ApiResult<Response> {
+#[derive(Serialize, ToSchema)]
+pub struct SeriesRows {
+    channel: ChannelInfo,
+    points: Vec<Point>,
+}
+
+/// Antwort von `/sensors/{id}/data` (Standard, `format=rows`)
+#[derive(Serialize, ToSchema)]
+pub struct SensorRows {
+    sensor_id: i64,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    resolution: &'static str,
+    step: Option<i64>,
+    channels: Vec<SeriesRows>,
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum SensorData {
+    Rows(SensorRows),
+    Columns(SensorColumns),
+}
+
+/// Messwerte eines Kanals
+///
+/// Ohne `resolution` wählt der Zeitraum die Auflösung: bis 6 Stunden Rohdaten, bis 14 Tage 5-Minuten-,
+/// darüber Stundenwerte. Höchstens 200000 Punkte.
+#[utoipa::path(
+    get,
+    path = "/channels/{id}/data",
+    tag = "Daten",
+    params(
+        ("id" = i64, Path, description = "ID des Kanals"),
+        ("from" = Option<String>, Query, description = "Beginn: RFC 3339 oder relativ wie `-24h`, `-7d`, `-30m` (Standard: 24 Stunden vor `to`)"),
+        ("to" = Option<String>, Query, description = "Ende: RFC 3339, `now` oder relativ (Standard: jetzt)"),
+        ("resolution" = Option<String>, Query, description = "`raw`, `5m`, `1h` oder `auto` (Standard)"),
+        ("format" = Option<String>, Query, description = "`rows` (Standard: ein Objekt pro Punkt) oder `columns` (ein Array pro Spalte, Zeit in Unix-Sekunden)"),
+        ("max_points" = Option<i64>, Query, description = "Höchstzahl Punkte pro Kanal; Aggregate werden dafür zu gröberen Buckets zusammengefasst"),
+    ),
+    responses(
+        (status = 200, description = "Messwerte, aufsteigend nach Zeit; Form je nach `format`", body = ChannelData),
+        (status = 400, description = "Ungültiger Zeitraum oder Parameter", body = ErrorBody),
+        (status = 404, description = "Kanal nicht gefunden", body = ErrorBody),
+    )
+)]
+pub async fn channel_data(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<RangeQuery>) -> ApiResult<Json<ChannelData>> {
     let ch: ChannelInfo = sqlx::query_as("SELECT id, key, name, unit, is_primary FROM channels WHERE id = $1")
         .bind(id)
         .fetch_optional(&st.pool)
@@ -277,12 +348,33 @@ pub async fn channel_data(State(st): State<AppState>, Path(id): Path<i64>, Query
     let points = fetch_points(&st.pool, &[id], from, to, res, step).await?;
     if columns {
         let columns = Columns::new(&points, res == "raw");
-        return Ok(Json(ChannelColumns { channel: ch, from, to, resolution: res, step, columns }).into_response());
+        return Ok(Json(ChannelData::Columns(ChannelColumns { channel: ch, from, to, resolution: res, step, columns })));
     }
-    Ok(Json(json!({ "channel": ch, "from": from, "to": to, "resolution": res, "step": step, "points": points })).into_response())
+    Ok(Json(ChannelData::Rows(ChannelRows { channel: ch, from, to, resolution: res, step, points })))
 }
 
-pub async fn sensor_data(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<RangeQuery>) -> ApiResult<Response> {
+/// Messwerte aller Kanäle eines Sensors
+///
+/// Wie `/channels/{id}/data`, für alle nicht ausgeblendeten Kanäle auf einmal.
+#[utoipa::path(
+    get,
+    path = "/sensors/{id}/data",
+    tag = "Daten",
+    params(
+        ("id" = i64, Path, description = "ID des Sensors"),
+        ("from" = Option<String>, Query, description = "Beginn: RFC 3339 oder relativ wie `-24h`, `-7d`, `-30m` (Standard: 24 Stunden vor `to`)"),
+        ("to" = Option<String>, Query, description = "Ende: RFC 3339, `now` oder relativ (Standard: jetzt)"),
+        ("resolution" = Option<String>, Query, description = "`raw`, `5m`, `1h` oder `auto` (Standard)"),
+        ("format" = Option<String>, Query, description = "`rows` (Standard: ein Objekt pro Punkt) oder `columns` (ein Array pro Spalte, Zeit in Unix-Sekunden)"),
+        ("max_points" = Option<i64>, Query, description = "Höchstzahl Punkte pro Kanal; Aggregate werden dafür zu gröberen Buckets zusammengefasst"),
+    ),
+    responses(
+        (status = 200, description = "Messwerte pro Kanal, der Hauptkanal zuerst; Form je nach `format`", body = SensorData),
+        (status = 400, description = "Ungültiger Zeitraum oder Parameter", body = ErrorBody),
+        (status = 404, description = "Sensor nicht gefunden", body = ErrorBody),
+    )
+)]
+pub async fn sensor_data(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<RangeQuery>) -> ApiResult<Json<SensorData>> {
     ensure_object(&st.pool, ObjectKind::Sensor, id).await?;
     let channels: Vec<ChannelInfo> = sqlx::query_as(
         "SELECT id, key, name, unit, is_primary FROM channels WHERE sensor_id = $1 AND NOT hidden ORDER BY is_primary DESC, id",
@@ -308,27 +400,52 @@ pub async fn sensor_data(State(st): State<AppState>, Path(id): Path<i64>, Query(
                 SeriesColumns { columns: Columns::new(&pts, res == "raw"), channel: c }
             })
             .collect();
-        return Ok(Json(SensorColumns { sensor_id: id, from, to, resolution: res, step, channels }).into_response());
+        return Ok(Json(SensorData::Columns(SensorColumns { sensor_id: id, from, to, resolution: res, step, channels })));
     }
-    let out: Vec<Value> = channels
+    let channels = channels
         .into_iter()
-        .map(|c| {
-            let pts = by_channel.remove(&c.id).unwrap_or_default();
-            json!({ "channel": c, "points": pts })
-        })
+        .map(|c| SeriesRows { points: by_channel.remove(&c.id).unwrap_or_default(), channel: c })
         .collect();
-    Ok(Json(json!({ "sensor_id": id, "from": from, "to": to, "resolution": res, "step": step, "channels": out })).into_response())
+    Ok(Json(SensorData::Rows(SensorRows { sensor_id: id, from, to, resolution: res, step, channels })))
 }
 
-#[derive(Serialize, sqlx::FromRow)]
-struct ResultRow {
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
+pub struct ResultRow {
     time: DateTime<Utc>,
+    #[schema(value_type = Status)]
     status: String,
+    /// Dauer der Prüfung
     duration_ms: Option<i32>,
     message: Option<String>,
 }
 
-pub async fn results(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<RangeQuery>) -> ApiResult<Json<Value>> {
+#[derive(Serialize, ToSchema)]
+pub struct Results {
+    sensor_id: i64,
+    results: Vec<ResultRow>,
+}
+
+/// Einzelergebnisse eines Sensors
+///
+/// Jede Prüfung mit Status, Dauer und Meldung. Standard: die letzten 24 Stunden, höchstens 100 Einträge.
+/// Einzelergebnisse werden 30 Tage aufbewahrt.
+#[utoipa::path(
+    get,
+    path = "/sensors/{id}/results",
+    tag = "Daten",
+    params(
+        ("id" = i64, Path, description = "ID des Sensors"),
+        ("from" = Option<String>, Query, description = "Beginn: RFC 3339 oder relativ wie `-24h`, `-7d` (Standard: 24 Stunden vor `to`)"),
+        ("to" = Option<String>, Query, description = "Ende: RFC 3339, `now` oder relativ (Standard: jetzt)"),
+        ("limit" = Option<i64>, Query, description = "Höchstzahl Einträge, 1 bis 10000 (Standard 100)"),
+    ),
+    responses(
+        (status = 200, description = "Ergebnisse, das neueste zuerst", body = Results),
+        (status = 400, description = "Ungültiger Zeitraum", body = ErrorBody),
+        (status = 404, description = "Sensor nicht gefunden", body = ErrorBody),
+    )
+)]
+pub async fn results(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<RangeQuery>) -> ApiResult<Json<Results>> {
     ensure_object(&st.pool, ObjectKind::Sensor, id).await?;
     let (from, to) = q.range(Duration::hours(24))?;
     let rows: Vec<ResultRow> = sqlx::query_as(
@@ -341,18 +458,45 @@ pub async fn results(State(st): State<AppState>, Path(id): Path<i64>, Query(q): 
     .bind(q.limit.unwrap_or(100).clamp(1, 10_000))
     .fetch_all(&st.pool)
     .await?;
-    Ok(Json(json!({ "sensor_id": id, "results": rows })))
+    Ok(Json(Results { sensor_id: id, results: rows }))
 }
 
-#[derive(Serialize, sqlx::FromRow)]
-struct ChangeRow {
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
+pub struct ChangeRow {
     time: DateTime<Utc>,
+    #[schema(value_type = Status)]
     old_status: String,
+    #[schema(value_type = Status)]
     new_status: String,
     message: Option<String>,
 }
 
-pub async fn history(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<RangeQuery>) -> ApiResult<Json<Value>> {
+#[derive(Serialize, ToSchema)]
+pub struct History {
+    sensor_id: i64,
+    changes: Vec<ChangeRow>,
+}
+
+/// Statuswechsel eines Sensors
+///
+/// Standard: die letzten 30 Tage, höchstens 500 Einträge.
+#[utoipa::path(
+    get,
+    path = "/sensors/{id}/history",
+    tag = "Daten",
+    params(
+        ("id" = i64, Path, description = "ID des Sensors"),
+        ("from" = Option<String>, Query, description = "Beginn: RFC 3339 oder relativ wie `-24h`, `-7d` (Standard: 30 Tage vor `to`)"),
+        ("to" = Option<String>, Query, description = "Ende: RFC 3339, `now` oder relativ (Standard: jetzt)"),
+        ("limit" = Option<i64>, Query, description = "Höchstzahl Einträge, 1 bis 10000 (Standard 500)"),
+    ),
+    responses(
+        (status = 200, description = "Statuswechsel, der neueste zuerst", body = History),
+        (status = 400, description = "Ungültiger Zeitraum", body = ErrorBody),
+        (status = 404, description = "Sensor nicht gefunden", body = ErrorBody),
+    )
+)]
+pub async fn history(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<RangeQuery>) -> ApiResult<Json<History>> {
     ensure_object(&st.pool, ObjectKind::Sensor, id).await?;
     let (from, to) = q.range(Duration::days(30))?;
     let rows: Vec<ChangeRow> = sqlx::query_as(
@@ -365,11 +509,41 @@ pub async fn history(State(st): State<AppState>, Path(id): Path<i64>, Query(q): 
     .bind(q.limit.unwrap_or(500).clamp(1, 10_000))
     .fetch_all(&st.pool)
     .await?;
-    Ok(Json(json!({ "sensor_id": id, "changes": rows })))
+    Ok(Json(History { sensor_id: id, changes: rows }))
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct Uptime {
+    sensor_id: i64,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    /// Sekunden pro Status im Zeitraum, z.B. `{"up": 2591000.0, "down": 1000.0}`
+    seconds: HashMap<String, f64>,
+    /// `null`, wenn der Sensor im Zeitraum weder `up` noch `down` war
+    uptime_percent: Option<f64>,
+    /// Formel der Berechnung
+    note: &'static str,
 }
 
 /// Uptime aus den Statuswechseln: Zeitanteile pro Status im Zeitraum.
-pub async fn uptime(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<RangeQuery>) -> ApiResult<Json<Value>> {
+#[utoipa::path(
+    get,
+    path = "/sensors/{id}/uptime",
+    tag = "Daten",
+    summary = "Uptime eines Sensors",
+    description = "Zeitanteile pro Status aus den Statuswechseln. Standard: die letzten 30 Tage.",
+    params(
+        ("id" = i64, Path, description = "ID des Sensors"),
+        ("from" = Option<String>, Query, description = "Beginn: RFC 3339 oder relativ wie `-30d` (Standard: 30 Tage vor `to`)"),
+        ("to" = Option<String>, Query, description = "Ende: RFC 3339, `now` oder relativ (Standard: jetzt)"),
+    ),
+    responses(
+        (status = 200, description = "Sekunden pro Status und Uptime in Prozent", body = Uptime),
+        (status = 400, description = "Ungültiger Zeitraum", body = ErrorBody),
+        (status = 404, description = "Sensor nicht gefunden", body = ErrorBody),
+    )
+)]
+pub async fn uptime(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Query<RangeQuery>) -> ApiResult<Json<Uptime>> {
     ensure_object(&st.pool, ObjectKind::Sensor, id).await?;
     let (from, to) = q.range(Duration::days(30))?;
     let rows: Vec<(String, f64)> = sqlx::query_as(
@@ -395,17 +569,19 @@ pub async fn uptime(State(st): State<AppState>, Path(id): Path<i64>, Query(q): Q
     let get = |k: &str| secs.get(k).copied().unwrap_or(0.0);
     let up = get("up") + get("warning") + get("unusual");
     let down = get("down") + get("down_ack");
-    let uptime = if up + down > 0.0 { Some((up / (up + down) * 100_000.0).round() / 1000.0) } else { None };
-    Ok(Json(json!({
-        "sensor_id": id, "from": from, "to": to,
-        "seconds": secs,
-        "uptime_percent": uptime,
-        "note": "uptime = (up+warning+unusual) / (up+warning+unusual+down); paused/unknown werden nicht gezählt",
-    })))
+    let uptime_percent = if up + down > 0.0 { Some((up / (up + down) * 100_000.0).round() / 1000.0) } else { None };
+    Ok(Json(Uptime {
+        sensor_id: id,
+        from,
+        to,
+        seconds: secs,
+        uptime_percent,
+        note: "uptime = (up+warning+unusual) / (up+warning+unusual+down); paused/unknown werden nicht gezählt",
+    }))
 }
 
-#[derive(Serialize, sqlx::FromRow)]
-struct Problem {
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
+pub struct Problem {
     id: i64,
     name: String,
     device_id: i64,
@@ -433,8 +609,27 @@ fn problem_rank(s: Status) -> Option<u8> {
     }
 }
 
+#[derive(Serialize, ToSchema)]
+pub struct StatusSummary {
+    groups: i64,
+    devices: i64,
+    sensors: usize,
+    /// Anzahl Sensoren pro Status, z.B. `{"up": 120, "down": 2}`
+    by_status: HashMap<&'static str, i64>,
+    /// Sensoren in `down`, `down_ack`, `warning` oder `unusual`: nach Schwere, Priorität und Dauer sortiert
+    problems: Vec<Problem>,
+}
+
 /// Statusübersicht. Status kommt aus dem Speicher der Engine (wie in der UI), nicht aus `sensor_state`.
-pub async fn status_summary(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+#[utoipa::path(
+    get,
+    path = "/status",
+    tag = "Übersicht",
+    summary = "Statusübersicht",
+    description = "Anzahl Objekte, Sensoren pro Status und die Liste der aktuellen Probleme (höchstens 200).",
+    responses((status = 200, description = "Aktueller Stand aus dem Speicher", body = StatusSummary))
+)]
+pub async fn status_summary(State(st): State<AppState>) -> ApiResult<Json<StatusSummary>> {
     let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM sensors").fetch_all(&st.pool).await?;
     let (groups, devices): (i64, i64) =
         sqlx::query_as("SELECT (SELECT count(*) FROM groups), (SELECT count(*) FROM devices)")
@@ -472,13 +667,13 @@ pub async fn status_summary(State(st): State<AppState>) -> ApiResult<Json<Value>
     });
     problems.truncate(200);
 
-    Ok(Json(json!({
-        "groups": groups,
-        "devices": devices,
-        "sensors": ids.len(),
-        "by_status": counts.into_iter().map(|(s, n)| (s.as_str(), n)).collect::<HashMap<_, _>>(),
-        "problems": problems,
-    })))
+    Ok(Json(StatusSummary {
+        groups,
+        devices,
+        sensors: ids.len(),
+        by_status: counts.into_iter().map(|(s, n)| (s.as_str(), n)).collect(),
+        problems,
+    }))
 }
 
 #[cfg(test)]

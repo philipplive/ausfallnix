@@ -2,13 +2,14 @@
 
 use super::*;
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub struct Device {
     id: i64,
     group_id: i64,
     name: String,
     host: String,
     #[serde(serialize_with = "crate::models::serialize_masked")]
+    #[schema(value_type = SettingsPatch)]
     settings: Value,
     master_sensor_id: Option<i64>,
     paused: bool,
@@ -21,12 +22,23 @@ pub struct Device {
 const DEVICE_COLS: &str =
     "id, group_id, name, host, settings, master_sensor_id, paused, paused_until, pause_reason, created_at, updated_at";
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct DeviceFilter {
+    /// Nur Geräte direkt in dieser Gruppe
     group_id: Option<i64>,
+    /// Suchtext in Name oder Host
     q: Option<String>,
 }
 
+/// Geräte auflisten
+#[utoipa::path(
+    get,
+    path = "/devices",
+    tag = "Geräte",
+    params(DeviceFilter),
+    responses((status = 200, description = "Geräte, sortiert nach Name", body = Vec<Device>))
+)]
 pub async fn list_devices(State(st): State<AppState>, Query(f): Query<DeviceFilter>) -> ApiResult<Json<Vec<Device>>> {
     let rows = sqlx::query_as(&format!(
         "SELECT {DEVICE_COLS} FROM devices
@@ -41,6 +53,17 @@ pub async fn list_devices(State(st): State<AppState>, Query(f): Query<DeviceFilt
     Ok(Json(rows))
 }
 
+/// Ein Gerät
+#[utoipa::path(
+    get,
+    path = "/devices/{id}",
+    tag = "Geräte",
+    params(("id" = i64, Path, description = "ID des Geräts")),
+    responses(
+        (status = 200, description = "Das Gerät", body = Device),
+        (status = 404, description = "Gerät nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn get_device(State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Device>> {
     let row = sqlx::query_as(&format!("SELECT {DEVICE_COLS} FROM devices WHERE id = $1"))
         .bind(id)
@@ -50,15 +73,29 @@ pub async fn get_device(State(st): State<AppState>, Path(id): Path<i64>) -> ApiR
     Ok(Json(row))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateDevice {
     group_id: i64,
     name: String,
+    /// Hostname oder IP-Adresse; Sensoren verwenden ihn als `{host}`
     host: String,
+    #[schema(value_type = Option<SettingsPatch>)]
     settings: Option<Value>,
 }
 
+/// Gerät anlegen
+#[utoipa::path(
+    post,
+    path = "/devices",
+    tag = "Geräte",
+    request_body = CreateDevice,
+    responses(
+        (status = 201, description = "Das neue Gerät", body = Device),
+        (status = 400, description = "Ungültige Angaben", body = ErrorBody),
+        (status = 409, description = "In der Gruppe gibt es den Namen schon, oder die Gruppe existiert nicht", body = ErrorBody),
+    )
+)]
 pub async fn create_device(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
@@ -81,17 +118,38 @@ pub async fn create_device(
     Ok((StatusCode::CREATED, Json(row)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateDevice {
     name: Option<String>,
     host: Option<String>,
+    /// Gerät in eine andere Gruppe verschieben
     group_id: Option<i64>,
+    /// Wird in die bestehenden Settings gemergt; `null`-Werte entfernen einen Schlüssel.
+    #[schema(value_type = Option<SettingsPatch>)]
     settings: Option<Value>,
+    /// Sensor dieses Geräts, von dem alle anderen abhängen; `null` hebt die Zuordnung auf
     #[serde(default)]
+    #[schema(value_type = Option<i64>)]
     master_sensor_id: Patch<i64>,
 }
 
+/// Gerät ändern oder verschieben
+///
+/// Nur die gesendeten Felder ändern sich.
+#[utoipa::path(
+    patch,
+    path = "/devices/{id}",
+    tag = "Geräte",
+    params(("id" = i64, Path, description = "ID des Geräts")),
+    request_body = UpdateDevice,
+    responses(
+        (status = 200, description = "Das geänderte Gerät", body = Device),
+        (status = 400, description = "Ungültige Angaben oder zyklische Abhängigkeit", body = ErrorBody),
+        (status = 404, description = "Gerät nicht gefunden", body = ErrorBody),
+        (status = 409, description = "In der Gruppe gibt es den Namen schon", body = ErrorBody),
+    )
+)]
 pub async fn update_device(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
@@ -157,6 +215,19 @@ pub async fn update_device(
     Ok(Json(row))
 }
 
+/// Gerät löschen
+///
+/// Löscht auch alle Sensoren des Geräts samt Messdaten.
+#[utoipa::path(
+    delete,
+    path = "/devices/{id}",
+    tag = "Geräte",
+    params(("id" = i64, Path, description = "ID des Geräts")),
+    responses(
+        (status = 204, description = "Gelöscht"),
+        (status = 404, description = "Gerät nicht gefunden", body = ErrorBody),
+    )
+)]
 pub async fn delete_device(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     let r = sqlx::query("DELETE FROM devices WHERE id = $1").bind(id).execute(&st.pool).await?;
     if r.rows_affected() == 0 {

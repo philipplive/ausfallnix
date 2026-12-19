@@ -2,13 +2,14 @@
 
 use super::*;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DependenciesReq {
+    /// Sensoren, von denen das Objekt abhängt; ersetzt die bisherige Liste
     sensor_ids: Vec<i64>,
 }
 
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, ToSchema)]
 pub struct DependencyInfo {
     sensor_id: i64,
     sensor_name: String,
@@ -18,7 +19,16 @@ pub struct DependencyInfo {
     status: Status,
 }
 
-pub async fn get_dependencies(State(st): State<AppState>, Path(id): Path<i64>, kind: ObjectKind) -> ApiResult<Json<Value>> {
+#[derive(Serialize, ToSchema)]
+pub struct Dependencies {
+    /// Direkt an diesem Objekt gesetzte Abhängigkeiten
+    direct: Vec<DependencyInfo>,
+    /// Nur bei Sensoren: alle wirksamen Abhängigkeiten, auch die von Gerät und Gruppen geerbten und der
+    /// Master-Sensor. `null` bei Gruppen und Geräten.
+    effective_sensor_ids: Option<Vec<i64>>,
+}
+
+pub async fn get_dependencies(State(st): State<AppState>, Path(id): Path<i64>, kind: ObjectKind) -> ApiResult<Json<Dependencies>> {
     ensure_object(&st.pool, kind, id).await?;
     let mut direct: Vec<DependencyInfo> = sqlx::query_as(
         "SELECT s.id AS sensor_id, s.name AS sensor_name, d.id AS device_id, d.name AS device_name
@@ -42,7 +52,7 @@ pub async fn get_dependencies(State(st): State<AppState>, Path(id): Path<i64>, k
     } else {
         None
     };
-    Ok(Json(json!({ "direct": direct, "effective_sensor_ids": effective })))
+    Ok(Json(Dependencies { direct, effective_sensor_ids: effective }))
 }
 
 pub async fn put_dependencies(
